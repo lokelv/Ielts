@@ -88,7 +88,14 @@ export async function micPermission() {
 }
 
 export class Recorder {
-  constructor({ onLevel, onTranscript, lang = 'en-GB', continuous = true } = {}) { this.continuous = continuous; this.onLevel = onLevel; this.onTranscript = onTranscript; this.lang = lang; }
+  constructor({ onLevel, onTranscript, onSilence, silenceMs = 1300, lang = 'en-GB', continuous = true } = {}) {
+    this.continuous = continuous;
+    this.onLevel = onLevel;
+    this.onTranscript = onTranscript;
+    this.onSilence = onSilence;
+    this.silenceMs = silenceMs;
+    this.lang = lang;
+  }
   async start() {
     if (!micSupported()) throw Object.assign(new Error('This browser cannot access a microphone. On a phone, open the app over https.'), { code: 'unsupported' });
     try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
@@ -113,6 +120,12 @@ export class Recorder {
       } catch { this.an = null; }
     }
     const buf = new Float32Array(this.an?.fftSize || 0); let noise = 0.01, speaking = false, silenceStart = null, spokeOnce = false;
+    let silenceReported = false;
+    const reportSilence = () => {
+      if (this.stopped || silenceReported || !this.onSilence) return;
+      silenceReported = true;
+      this.onSilence();
+    };
     const tick = () => {
       if (this.stopped) return;
       this.an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length);
@@ -121,8 +134,9 @@ export class Recorder {
       const now = performance.now();
       if (rms > th) { if (silenceStart && spokeOnce) { const d = (now - silenceStart) / 1000; if (d >= 1) this.pauses.push(d); } silenceStart = null; speaking = true; spokeOnce = true; }
       else { if (speaking) silenceStart = now; speaking = false; }
+      if (spokeOnce && silenceStart !== null && now - silenceStart >= this.silenceMs) reportSilence();
       this.onLevel?.(Math.min(1, rms / 0.15));
-      this.raf = requestAnimationFrame(tick);
+      if (!this.stopped) this.raf = requestAnimationFrame(tick);
     };
     if (this.an) tick();
     // speech recognition (auto-restarts because browsers stop after silence)
@@ -135,6 +149,9 @@ export class Recorder {
         this.interim = interim; this.onTranscript?.(this.transcript(true));
       };
       this.sr.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') this.srError = 'Speech recognition was blocked by the browser.'; else if (e.error === 'network') this.srError = 'Speech recognition needs an internet connection in this browser (Chrome/Edge use an online service).'; };
+      this.sr.onspeechend = () => {
+        if (!this.an || this.ac.state !== 'running') reportSilence();
+      };
       this.sr.onend = () => { if (this.continuous && !this.stopped) { try { this.sr.start(); } catch { } } };
       try { this.sr.start(); } catch { }
     }
@@ -153,10 +170,18 @@ export class Recorder {
   async stop() {
     this.stopped = true; cancelAnimationFrame(this.raf);
     const dur = (performance.now() - this.t0) / 1000;
-    if (this.sr) { try { this.sr.stop(); } catch { } await new Promise(r => setTimeout(r, 700)); }
+    const recognition = this.sr ? new Promise(resolve => {
+      try { this.sr.stop(); } catch { }
+      setTimeout(resolve, 700);
+    }) : Promise.resolve();
     let url = null;
-    if (this.mr && this.mr.state !== 'inactive') { await new Promise(r => { this.mr.onstop = r; this.mr.stop(); }); url = URL.createObjectURL(new Blob(this.chunks, { type: this.mr.mimeType || 'audio/webm' })); }
-    this.stream.getTracks().forEach(t => t.stop()); try { await this.ac.close(); } catch { }
+    if (this.mr && this.mr.state !== 'inactive') {
+      await new Promise(resolve => { this.mr.onstop = resolve; this.mr.stop(); });
+      url = URL.createObjectURL(new Blob(this.chunks, { type: this.mr.mimeType || 'audio/webm' }));
+    }
+    this.stream.getTracks().forEach(track => track.stop());
+    try { await this.ac?.close(); } catch { }
+    await recognition;
     if (this.interim) { this.finals.push(this.interim); this.interim = ''; }
     return { transcript: this.transcript(), durationSec: dur, pauses: this.pauses, confidence: this.confs.length ? this.confs.reduce((a, c) => a + c, 0) / this.confs.length : null, audioUrl: url, srError: this.srError || (this.sr ? null : 'Speech recognition is not supported in this browser.') };
   }

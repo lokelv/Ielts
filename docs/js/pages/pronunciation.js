@@ -501,7 +501,12 @@ export function pronunciation(el, initialWord = '') {
       replay.disabled = true;
       clearAudio();
       feedback.innerHTML = '';
-      const active = { recorder: new Recorder({ lang: accent.value, continuous: false }), finishing: false };
+      const active = { finishing: false };
+      active.recorder = new Recorder({
+        lang: accent.value,
+        continuous: false,
+        onSilence: () => finish(active)
+      });
       attempt = active;
       record.disabled = true;
       form.querySelector('button').disabled = true;
@@ -519,7 +524,8 @@ export function pronunciation(el, initialWord = '') {
         return;
       }
       if (closed) return finish(active);
-      setStatus('Listening. Say the word or phrase, then press the microphone again.', 'recording');
+      if (active.finishing) return;
+      setStatus('Listening. Recording stops when you pause after speaking. Tap the microphone to stop sooner.', 'recording');
       label.textContent = 'Stop and check';
       record.setAttribute('aria-pressed', 'true');
       record.disabled = false;

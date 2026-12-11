@@ -211,9 +211,15 @@ const guides = {
 };
 
 export function soundGuide(symbol) {
-  const normalized = symbol.replace(/[͜͡ːˑ]/gu, '');
+  const normalized = normalizeSound(symbol);
   const aliases = { e: 'ɛ', g: 'ɡ', r: 'ɹ', ɐ: 'ʌ' };
   return guides[aliases[normalized] || normalized];
+}
+const normalizeSound = symbol => symbol.replace(/[͜͡ːˑ]/gu, '');
+const soundLabels = {"θ":"TH","ð":"TH (voiced)","ɪ":"IH","i":"EE","ə":"uh","ɛ":"EH","e":"EH","æ":"AE","ʌ":"UH","ɐ":"UH","ɑ":"AH","ɒ":"AH (rounded)","ɔ":"AW","ʊ":"UU","u":"OO","eɪ":"AY","aɪ":"EYE","aʊ":"OW","oʊ":"OH","əʊ":"OH","ɔɪ":"OY","ŋ":"NG","ʃ":"SH","ʒ":"ZH","tʃ":"CH","dʒ":"J","ɡ":"G","ɹ":"R","ɾ":"flap T","ɚ":"ER","ɝ":"ER","j":"Y"};
+export function plainSound(symbol) {
+  const normalized = normalizeSound(symbol);
+  return soundLabels[normalized] || (/^[a-z]$/i.test(normalized) ? normalized.toUpperCase() : normalized);
 }
 const soundName = symbol => soundGuide(symbol)?.[0] || symbol;
 
@@ -279,7 +285,8 @@ export function compareSounds(targetIpa, heardIpa) {
 function chips(items, labels, kind) {
   return html`<div class="pron-chips">${items.map(item => html`
     <button type="button" class="pron-chip" data-state="${item.state}" data-practice="${kind}" data-value="${item.label}" data-heard="${item.heard || ''}">
-      <strong>${item.label}</strong><small>${labels[item.state]}</small>
+      <strong>${kind === 'sound' ? plainSound(item.label) : item.label}</strong><small>${labels[item.state]}</small>
+      ${kind === 'sound' && item.heard && item.heard !== item.label && item.state !== 'match' ? html`<small>Heard like ${plainSound(item.heard)}</small>` : ''}
       ${kind === 'sound' && soundGuide(item.label) ? html`<small>as in ${soundName(item.label)}</small>` : ''}
     </button>`)}</div>`;
 }
@@ -320,15 +327,16 @@ export function pronunciation(el, initialWord = '') {
       <div class="pron-target">
         <h2>${target}</h2>
 
-        ${ipa ? html`<div class="pron-chips" aria-label="Dictionary pronunciation">${reference.map(part => html`<button type="button" class="pron-ipa" data-practice="word" data-value="${target}">${part}</button>`)}</div>
-          <p class="small muted">IPA shows how the word sounds. Tap a sound below to hear an example.</p>
+        ${ipa ? html`<div class="pron-chips" aria-label="Pronunciation in plain-English sound labels">${reference.map(part => html`<button type="button" data-practice="word" data-value="${target}" class="pron-ipa${part.startsWith('ˈ') ? ' pron-stressed' : ''}" aria-label="${part.startsWith('ˈ') ? 'Stressed group. ' : ''}Hear ${target}">${soundUnits(part).map(plainSound).join(' · ')}</button>`)}</div>
+          <p class="small muted">Tap a sound below to hear it in an example word.</p>
           ${chips(phonemes.map(label => ({ label, state: 'reference' })), { reference: 'Hear example' }, 'sound')}` : ''}
         <div id="pron-feedback" aria-live="polite"></div>
         ${entry.definition || entry.example || ipa ? html`<details class="pron-details">
           <summary>Word details and sound tips</summary>
           ${entry.definition ? html`<p>${entry.definition}</p>` : ''}
           ${entry.example ? html`<p>“${entry.example}”</p>` : ''}
-          ${ipa.includes('ˈ') ? html`<p>Give the syllable after ˈ the strongest beat.</p>` : ''}
+          ${ipa ? html`<p><strong>Dictionary IPA</strong> ${ipa}</p>` : ''}
+          ${ipa.includes('ˈ') ? html`<p>Give the highlighted syllable the strongest beat.</p>` : ''}
         </details>` : ''}
       </div>
       <div class="pron-controls">
@@ -382,10 +390,11 @@ export function pronunciation(el, initialWord = '') {
       const example = guide?.[0] || (practice === 'word' ? value : target);
       const contrast = heard && heard !== value && (practice === 'word' ? heard : heardGuide?.[0]);
       soundDialog = modal(html`
-        <h2>${guide ? `/${value}/ as in “${example}”` : `Practise ${practice === 'word' ? '“' + value + '”' : '/'+value+'/'}`}</h2>
+        <h2>${practice === 'sound' ? plainSound(value) : value}</h2>
+        ${guide ? html`<p><strong>As in “${example}”</strong> <span class="muted">/${value}/</span></p>` : ''}
         <p>${guide?.[1] || 'Listen slowly, repeat, then say it again at normal speed.'}</p>
         ${guide ? html`<p><strong>Try saying</strong> ${guide[2]}</p>` : ''}
-        ${contrast ? html`<p>Compare with ${practice === 'sound' ? `/${heard}/ as in “${contrast}”` : `the word “${contrast}”`}.</p>` : ''}
+        ${contrast ? html`<p>Compare with ${practice === 'sound' ? `${plainSound(heard)} as in “${contrast}”` : `the word “${contrast}”`}.</p>` : ''}
         <div class="row">${ttsSupported() ? html`
           <button class="btn" data-example="${example}" data-rate="0.78">${icon('volume')} Hear ${example}</button>
           ${contrast ? html`<button class="btn secondary" data-example="${contrast}" data-rate="0.78">Hear ${contrast}</button>` : ''}

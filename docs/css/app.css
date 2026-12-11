@@ -429,3 +429,5 @@ button.pron-chip[data-state="close"] { color: var(--warn); }
 button.pron-chip[data-state="retry"] { color: var(--bad); }
 button.pron-ipa:hover, button.pron-chip:hover { background: var(--primary-50); }
 [data-example] svg { width: 18px; height: 18px; }
+
+button.pron-stressed { font-weight: 700; border-bottom: 3px solid var(--primary); }

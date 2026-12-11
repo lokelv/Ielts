@@ -1,15 +1,31 @@
 // Service worker: caches the app shell so it opens quickly, and shows reminder notifications.
 // API requests always go to the network (your data lives on the server on your computer).
-const CACHE = 'ielts-coach-v2';
+const CACHE = 'ielts-coach-v3:' + self.registration.scope;
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/ui.js', 'js/speech.js', 'js/tasks.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k === 'ielts-coach-v2' || (k.startsWith('ielts-coach-') && k.endsWith(':' + self.registration.scope) && k !== CACHE)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
-  // network first, fall back to cache (keeps code fresh after updates)
-  e.respondWith(fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return r; }).catch(() => caches.match(e.request).then(m => m || caches.match('index.html'))));
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const response = await fetch(e.request, { cache: 'no-cache' });
+      if (response.ok) {
+        try { await cache.put(e.request, response.clone()); } catch { /* Serve the response if storage is unavailable. */ }
+      }
+      return response;
+    } catch {
+      const saved = await cache.match(e.request);
+      if (saved) return saved;
+      if (e.request.mode === 'navigate') {
+        const shell = await cache.match(new URL('index.html', self.registration.scope));
+        if (shell) return shell;
+      }
+      return Response.error();
+    }
+  })());
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

@@ -2,6 +2,7 @@ import { get, post } from '../api.js';
 import { html, setHTML, $, fresh, icon, toast, loading, errorBox, modal, debounce, cap } from '../ui.js';
 import { speak, ttsSupported } from '../speech.js';
 import { navigate } from '../app.js';
+import { pronunciation } from './pronunciation.js';
 
 function flashcard(c) {
   return html`<div class="flash"><div class="flash-inner" tabindex="0" role="button" aria-label="Flip card"><div class="flash-face"><div class="word">${c.word}</div><div class="muted">${c.pos || ''}</div><p class="small faint mt">Try to recall the meaning, then tap to check.</p></div>
@@ -54,7 +55,7 @@ async function myWords(el) {
       const open = e.target.closest('[data-open]');
       if (open) {
         const word = words[+open.dataset.open];
-        const dialog = modal(html`<button class="btn ghost sm mb" data-close>Close</button>${flashcard(word)}`, { wide: true });
+        const dialog = modal(html`<button class="btn ghost sm mb" data-close>Close</button>${flashcard(word)}<a class="btn secondary mt" data-close href="#/vocabulary?tab=pronunciation&word=${encodeURIComponent(word.word)}">Practise pronunciation</a>`, { wide: true });
         dialog.el.setAttribute('aria-label', word.word + ' flashcard');
         wireFlashcard(dialog.el);
         return;
@@ -129,10 +130,17 @@ export async function render(root, { query }) {
   let tab = query.tab || 'review';
   const taskId = query.task ? +query.task : null;
   const t0 = Date.now();
+  let cleanupPronunciation;
   async function draw() {
+    cleanupPronunciation?.();
+    cleanupPronunciation = null;
     loading(root);
-    setHTML(root, html`<h1>Vocabulary</h1><div class="tabs">${[['review', 'Daily review'], ['browse', 'Word bank'], ['saved', 'My words'], ['quiz', 'Quiz']].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div><div id="vb"></div>`);
+    setHTML(root, html`<h1>Vocabulary</h1><div class="tabs">${[['review', 'Daily review'], ['browse', 'Word bank'], ['saved', 'My words'], ['pronunciation', 'Pronunciation'], ['quiz', 'Quiz']].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div><div id="vb"></div>`);
     const vb = $('#vb', root);
+    if (tab === 'pronunciation') {
+      cleanupPronunciation = pronunciation(vb, query.word);
+      return;
+    }
     try { if (tab === 'review') await review(vb); else if (tab === 'quiz') await quiz(vb); else if (tab === 'saved') await myWords(vb); else await browse(vb, false); } catch (e) { errorBox(vb, e, draw); }
   }
   root.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; draw(); } });
@@ -216,4 +224,5 @@ export async function render(root, { query }) {
     show();
   }
   draw();
+  return { cleanup: () => cleanupPronunciation?.() };
 }

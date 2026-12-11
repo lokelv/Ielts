@@ -640,28 +640,34 @@ export const routes = {
   'POST /api/vocab/lookup': async (c) => {
     const w = String(c.body.word || '').trim().toLowerCase().slice(0, 60);
     if (!w) throw err(400, 'Word required');
-    if (Object.hasOwn(VOCAB_INDEX, w)) return { ...VOCAB_INDEX[w], source: 'bank' };
-    if (c.body.dictionary === true) {
+    const bank = Object.hasOwn(VOCAB_INDEX, w) ? { ...VOCAB_INDEX[w], source: 'bank' } : null;
+    const pronunciation = c.body.pronunciation === true;
+    if (bank && !pronunciation) return bank;
+    if (c.body.dictionary === true || pronunciation) {
       const saved = get('SELECT data FROM vocab_cards WHERE user_id=? AND lower(word)=?', c.user.id, w);
       const entry = J(saved?.data, {});
-      if (entry.definition) return { ...entry, word: w, source: 'saved' };
+      const savedEntry = entry.definition ? { ...entry, word: w, source: 'saved' } : null;
+      if (savedEntry && !pronunciation) return savedEntry;
       try {
         const response = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(w), {
           signal: AbortSignal.timeout(5000), credentials: 'omit', referrerPolicy: 'no-referrer'
         });
         if (response.ok) {
           const entries = await response.json();
+          const phonetics = entries.flatMap(item => [item.phonetic, ...(item.phonetics || []).map(p => p.text)])
+            .filter(value => typeof value === 'string' && value.trim()).slice(0, 8).map(text => ({ text }));
           for (const entry of entries) {
             const meaning = entry.meanings?.find(m => m.definitions?.some(d => d.definition));
             const sense = meaning?.definitions.find(d => d.definition);
             if (sense) return {
-              word: w, source: 'dictionary', pos: meaning.partOfSpeech, definition: sense.definition,
+              word: w, source: 'dictionary', phonetics, pos: meaning.partOfSpeech, definition: sense.definition,
               example: sense.example, synonyms: [...new Set([...(sense.synonyms || []), ...(meaning.synonyms || [])])],
               antonyms: [...new Set([...(sense.antonyms || []), ...(meaning.antonyms || [])])]
             };
           }
         }
-      } catch { /* Local AI or manual entry is still available. */ }
+      } catch { /* Built-in definitions, local AI and manual entry are still available. */ }
+      if (pronunciation) return bank || savedEntry || { word: w, source: 'none' };
     }
     const st = await ai.status();
     if (!st.available) return { word: w, source: 'none', definition: '', note: 'Not in the built-in word bank. Add your own definition, or start Ollama for AI definitions.' };

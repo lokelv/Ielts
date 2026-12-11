@@ -88,19 +88,31 @@ export async function micPermission() {
 }
 
 export class Recorder {
-  constructor({ onLevel, onTranscript, lang = 'en-GB' } = {}) { this.onLevel = onLevel; this.onTranscript = onTranscript; this.lang = lang; }
+  constructor({ onLevel, onTranscript, lang = 'en-GB', continuous = true } = {}) { this.continuous = continuous; this.onLevel = onLevel; this.onTranscript = onTranscript; this.lang = lang; }
   async start() {
     if (!micSupported()) throw Object.assign(new Error('This browser cannot access a microphone. On a phone, open the app over https.'), { code: 'unsupported' });
     try { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch (e) { throw Object.assign(new Error(e.name === 'NotAllowedError' ? 'Microphone permission was denied.' : `Microphone unavailable: ${e.message}`), { code: e.name === 'NotAllowedError' ? 'denied' : 'unavailable' }); }
+    if (this.cancelled) {
+      this.stream.getTracks().forEach(track => track.stop());
+      throw new Error('Recording was cancelled.');
+    }
     this.t0 = performance.now(); this.finals = []; this.interim = ''; this.confs = []; this.pauses = []; this.stopped = false;
     // audio recording for playback (kept in memory on this device only)
     this.chunks = [];
     try { this.mr = new MediaRecorder(this.stream); this.mr.ondataavailable = e => e.data.size && this.chunks.push(e.data); this.mr.start(); } catch { this.mr = null; }
     // level meter + pause detection
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ac = new AC(); const src = this.ac.createMediaStreamSource(this.stream); this.an = this.ac.createAnalyser(); this.an.fftSize = 1024; src.connect(this.an);
-    const buf = new Float32Array(this.an.fftSize); let noise = 0.01, speaking = false, silenceStart = null, spokeOnce = false;
+    if (AC) {
+      try {
+        this.ac = new AC();
+        const src = this.ac.createMediaStreamSource(this.stream);
+        this.an = this.ac.createAnalyser();
+        this.an.fftSize = 1024;
+        src.connect(this.an);
+      } catch { this.an = null; }
+    }
+    const buf = new Float32Array(this.an?.fftSize || 0); let noise = 0.01, speaking = false, silenceStart = null, spokeOnce = false;
     const tick = () => {
       if (this.stopped) return;
       this.an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length);
@@ -112,23 +124,32 @@ export class Recorder {
       this.onLevel?.(Math.min(1, rms / 0.15));
       this.raf = requestAnimationFrame(tick);
     };
-    tick();
+    if (this.an) tick();
     // speech recognition (auto-restarts because browsers stop after silence)
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SR) {
-      this.sr = new SR(); this.sr.lang = this.lang; this.sr.continuous = true; this.sr.interimResults = true; this.sr.maxAlternatives = 1;
+      this.sr = new SR(); this.sr.lang = this.lang; this.sr.continuous = this.continuous; this.sr.interimResults = true; this.sr.maxAlternatives = 1;
       this.sr.onresult = e => {
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) { this.finals.push(r[0].transcript.trim()); if (r[0].confidence > 0) this.confs.push(r[0].confidence); } else interim += r[0].transcript; }
         this.interim = interim; this.onTranscript?.(this.transcript(true));
       };
       this.sr.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') this.srError = 'Speech recognition was blocked by the browser.'; else if (e.error === 'network') this.srError = 'Speech recognition needs an internet connection in this browser (Chrome/Edge use an online service).'; };
-      this.sr.onend = () => { if (!this.stopped) { try { this.sr.start(); } catch { } } };
+      this.sr.onend = () => { if (this.continuous && !this.stopped) { try { this.sr.start(); } catch { } } };
       try { this.sr.start(); } catch { }
     }
     return this;
   }
   transcript(withInterim = false) { return [...this.finals, ...(withInterim && this.interim ? [this.interim] : [])].join(' ').replace(/\s+/g, ' ').trim(); }
+  cancel() {
+    this.cancelled = true;
+    this.stopped = true;
+    cancelAnimationFrame(this.raf);
+    try { this.sr?.abort(); } catch {}
+    try { if (this.mr?.state === 'recording') this.mr.stop(); } catch {}
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.ac?.close().catch(() => {});
+  }
   async stop() {
     this.stopped = true; cancelAnimationFrame(this.raf);
     const dur = (performance.now() - this.t0) / 1000;

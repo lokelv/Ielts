@@ -417,3 +417,15 @@ textarea.input.editor, .editor { font-family: var(--serif); font-size: 1.05rem; 
 .pron-chip[data-state="close"] { color: var(--warn); }
 .pron-chip[data-state="retry"] { color: var(--bad); }
 #pron-feedback h3 { margin-top: 18px; }
+
+button.pron-ipa, button.pron-chip {
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+button.pron-chip[data-state="match"] { color: var(--ok); }
+button.pron-chip[data-state="close"] { color: var(--warn); }
+button.pron-chip[data-state="retry"] { color: var(--bad); }
+button.pron-ipa:hover, button.pron-chip:hover { background: var(--primary-50); }
+[data-example] svg { width: 18px; height: 18px; }

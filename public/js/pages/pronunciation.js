@@ -1,16 +1,221 @@
 import { api } from '../api.js';
-import { $, html, icon, setHTML } from '../ui.js';
-import { Recorder, micSupported, speak, stopSpeaking, sttSupported, ttsSupported } from '../speech.js';
+import { $, html, icon, modal, setHTML } from '../ui.js';
+import { Recorder, loadVoices, pickVoice, micSupported, speak, stopSpeaking, sttSupported, ttsSupported } from '../speech.js';
 
-const sounds = {
-  'θ': 'For /θ/ as in “think”, put the tip of your tongue lightly between your teeth and blow air.',
-  'ð': 'For /ð/ as in “this”, use the same tongue position as “think” and let your voice vibrate.',
-  'ɪ': 'For /ɪ/ as in “sit”, keep the vowel short and relaxed.',
-  'iː': 'For /iː/ as in “see”, lift the front of your tongue and hold the vowel a little longer.',
-  'ə': 'For /ə/ as in the first syllable of “about”, relax your mouth and keep the vowel short.',
-  'æ': 'For /æ/ as in “cat”, open your jaw and keep your tongue near the front of your mouth.',
-  'ŋ': 'For /ŋ/ as in “sing”, lift the back of your tongue. Let air flow through your nose.'
+const guides = {
+  "θ": [
+    "think",
+    "Rest the tip of your tongue lightly between your teeth. Blow gently without using your voice.",
+    "thin, thought, bath"
+  ],
+  "ð": [
+    "this",
+    "Put your tongue tip lightly between your teeth and let your voice vibrate as air passes.",
+    "this, those, breathe"
+  ],
+  "ɪ": [
+    "sit",
+    "Lift the front of your tongue slightly and keep your lips relaxed. Keep the vowel short.",
+    "sit, ship, bit"
+  ],
+  "i": [
+    "see",
+    "Lift the front of your tongue high and spread your lips slightly.",
+    "see, seat, sheep"
+  ],
+  "ə": [
+    "about",
+    "Relax your jaw and tongue. Use a quick, unstressed vowel like the first sound in about.",
+    "about, again, support"
+  ],
+  "ɛ": [
+    "bed",
+    "Keep the tongue toward the front and open your jaw a little. Use the vowel in bed.",
+    "bed, pen, set"
+  ],
+  "æ": [
+    "cat",
+    "Open your jaw wider than for bed and keep the tongue near the front.",
+    "cat, bad, pan"
+  ],
+  "ʌ": [
+    "cup",
+    "Keep your lips relaxed and use a short open vowel in the middle of your mouth.",
+    "cup, cut, luck"
+  ],
+  "ɑ": [
+    "father",
+    "Open your jaw and keep your tongue low and toward the back.",
+    "father, palm, spa"
+  ],
+  "ɒ": [
+    "lot",
+    "Open your jaw and round your lips slightly, as in the British pronunciation of lot.",
+    "lot, hot, shop"
+  ],
+  "ɔ": [
+    "thought",
+    "Round your lips with the tongue toward the back. Listen to how your selected accent says thought.",
+    "thought, law, caught"
+  ],
+  "ʊ": [
+    "book",
+    "Round your lips a little and keep the vowel short and relaxed.",
+    "book, good, foot"
+  ],
+  "u": [
+    "food",
+    "Round your lips more than in foot and raise your tongue.",
+    "food, moon, pool"
+  ],
+  "eɪ": [
+    "day",
+    "Start with the vowel in day and glide upward toward the sound in see.",
+    "day, face, late"
+  ],
+  "aɪ": [
+    "my",
+    "Start with an open jaw and glide upward toward the sound in sit.",
+    "my, time, light"
+  ],
+  "aʊ": [
+    "now",
+    "Start with an open jaw, then round your lips as you glide.",
+    "now, house, loud"
+  ],
+  "oʊ": [
+    "go",
+    "Start with a rounded vowel and round your lips further as it glides.",
+    "go, coat, home"
+  ],
+  "əʊ": [
+    "go",
+    "Begin with a relaxed vowel and then round your lips.",
+    "go, coat, home"
+  ],
+  "ɔɪ": [
+    "boy",
+    "Start with rounded lips and glide toward the vowel in sit.",
+    "boy, choice, coin"
+  ],
+  "ŋ": [
+    "sing",
+    "Raise the back of your tongue and let your voice flow through your nose. Finish sing with that nasal sound.",
+    "sing, ring, long"
+  ],
+  "s": [
+    "see",
+    "Put your tongue close to the ridge behind your top teeth. Let air hiss through without using your voice.",
+    "see, sip, bus"
+  ],
+  "z": [
+    "zoo",
+    "Use the tongue position for s and add a buzz with your voice.",
+    "zoo, zip, buzz"
+  ],
+  "ʃ": [
+    "ship",
+    "Round your lips slightly, lift your tongue just behind the ridge, and blow air without voicing.",
+    "ship, shell, wash"
+  ],
+  "ʒ": [
+    "measure",
+    "Use the mouth position for sh and add a buzz with your voice.",
+    "measure, vision, usual"
+  ],
+  "tʃ": [
+    "chair",
+    "Stop the air with your tongue, then release it into a short sh sound.",
+    "chair, choose, match"
+  ],
+  "dʒ": [
+    "jump",
+    "Stop the air with your tongue, then release it with a voiced buzzing sound.",
+    "jump, jam, edge"
+  ],
+  "p": [
+    "pin",
+    "Press your lips together briefly, then release a small puff of air.",
+    "pin, pay, cap"
+  ],
+  "b": [
+    "bin",
+    "Press your lips together, then release them with your voice on.",
+    "bin, bay, cab"
+  ],
+  "t": [
+    "ten",
+    "Touch your tongue to the ridge behind your top teeth and release air.",
+    "ten, time, late"
+  ],
+  "d": [
+    "den",
+    "Touch the ridge behind your top teeth with your tongue, then release it with your voice on.",
+    "den, day, loud"
+  ],
+  "k": [
+    "key",
+    "Touch the back of your tongue to the soft roof of your mouth and release the air.",
+    "key, coat, back"
+  ],
+  "ɡ": [
+    "go",
+    "Use the same tongue contact as k, then release with your voice on.",
+    "go, gate, bag"
+  ],
+  "f": [
+    "fan",
+    "Rest your top teeth lightly against your lower lip and blow air through.",
+    "fan, fine, leaf"
+  ],
+  "v": [
+    "van",
+    "Rest your top teeth lightly against your lower lip and add a buzz with your voice.",
+    "van, vine, leave"
+  ],
+  "m": [
+    "map",
+    "Close your lips and keep your voice flowing through your nose.",
+    "map, moon, same"
+  ],
+  "n": [
+    "net",
+    "Touch the tip of your tongue behind your upper teeth and let the sound flow through your nose.",
+    "net, night, ten"
+  ],
+  "l": [
+    "light",
+    "Touch the tongue tip behind your upper teeth and let air flow around the sides of your tongue.",
+    "light, leaf, bell"
+  ],
+  "ɹ": [
+    "red",
+    "Pull the tongue back slightly without touching the roof of your mouth.",
+    "red, right, arrive"
+  ],
+  "h": [
+    "hat",
+    "Let air flow gently through your open throat into the next vowel.",
+    "hat, house, ahead"
+  ],
+  "w": [
+    "wet",
+    "Round your lips, then open them quickly into the next vowel.",
+    "wet, way, away"
+  ],
+  "j": [
+    "yes",
+    "Start with your tongue high and toward the front, then glide into the vowel.",
+    "yes, you, beyond"
+  ]
 };
+
+export function soundGuide(symbol) {
+  const normalized = symbol.replace(/[͜͡ːˑ]/gu, '');
+  const aliases = { e: 'ɛ', g: 'ɡ', r: 'ɹ', ɐ: 'ʌ' };
+  return guides[aliases[normalized] || normalized];
+}
+const soundName = symbol => soundGuide(symbol)?.[0] || symbol;
 
 function words(text) {
   return text.toLowerCase().replace(/[’']/g, '').match(/[\p{L}\p{N}]+/gu) || [];
@@ -71,11 +276,12 @@ export function compareSounds(targetIpa, heardIpa) {
   }));
 }
 
-function chips(items, labels) {
+function chips(items, labels, kind) {
   return html`<div class="pron-chips">${items.map(item => html`
-    <span class="pron-chip" data-state="${item.state}">
+    <button type="button" class="pron-chip" data-state="${item.state}" data-practice="${kind}" data-value="${item.label}" data-heard="${item.heard || ''}">
       <strong>${item.label}</strong><small>${labels[item.state]}</small>
-    </span>`)}</div>`;
+      ${kind === 'sound' && soundGuide(item.label) ? html`<small>as in ${soundName(item.label)}</small>` : ''}
+    </button>`)}</div>`;
 }
 const lookupPronunciation = (word, signal) =>
   api('/vocab/lookup', { method: 'POST', body: { word, pronunciation: true }, signal });
@@ -83,6 +289,8 @@ const ipaOf = entry => entry.phonetics?.find(p => p.text)?.text || '';
 
 export function pronunciation(el, initialWord = '') {
   let target = '', attempt = null, audioUrl = '', closed = false, lookup;
+  let selectedAccent = 'en-GB', soundDialog = null;
+  const voicesReady = loadVoices();
   setHTML(el, html`
     <form id="pron-lookup" class="row mb">
       <input class="input" name="word" aria-label="Word or phrase" placeholder="Enter a word or phrase" maxlength="60" required style="max-width:320px" value="${initialWord}">
@@ -101,7 +309,7 @@ export function pronunciation(el, initialWord = '') {
   function show(entry) {
     const ipa = ipaOf(entry);
     const reference = ipa.replace(/[\/\[\]]/g, '').split(/\.|(?=[ˈˌ])/u).filter(Boolean);
-    const tips = Object.entries(sounds).filter(([symbol]) => ipa.includes(symbol)).map(([, tip]) => tip);
+    const phonemes = [...new Set(soundUnits(ipa))];
 
     setHTML(card, html`<section class="pron-studio" aria-label="Pronunciation practice">
       <div class="pron-coach">
@@ -111,13 +319,16 @@ export function pronunciation(el, initialWord = '') {
       </div>
       <div class="pron-target">
         <h2>${target}</h2>
-        ${ipa ? html`<div class="pron-chips" aria-label="Dictionary pronunciation">${reference.map(part => html`<span class="pron-ipa">${part}</span>`)}</div>` : ''}
+
+        ${ipa ? html`<div class="pron-chips" aria-label="Dictionary pronunciation">${reference.map(part => html`<button type="button" class="pron-ipa" data-practice="word" data-value="${target}">${part}</button>`)}</div>
+          <p class="small muted">IPA shows how the word sounds. Tap a sound below to hear an example.</p>
+          ${chips(phonemes.map(label => ({ label, state: 'reference' })), { reference: 'Hear example' }, 'sound')}` : ''}
         <div id="pron-feedback" aria-live="polite"></div>
-        ${entry.definition || ipa || tips.length ? html`<details class="pron-details">
+        ${entry.definition || entry.example || ipa ? html`<details class="pron-details">
           <summary>Word details and sound tips</summary>
           ${entry.definition ? html`<p>${entry.definition}</p>` : ''}
           ${entry.example ? html`<p>“${entry.example}”</p>` : ''}
-          ${ipa.includes('ˈ') || tips.length ? html`<ul>${ipa.includes('ˈ') ? html`<li>Give the syllable after ˈ the strongest beat.</li>` : ''}${tips.map(tip => html`<li>${tip}</li>`)}</ul>` : ''}
+          ${ipa.includes('ˈ') ? html`<p>Give the syllable after ˈ the strongest beat.</p>` : ''}
         </details>` : ''}
       </div>
       <div class="pron-controls">
@@ -128,12 +339,68 @@ export function pronunciation(el, initialWord = '') {
         <audio id="pron-audio" preload="none"></audio>
         <button class="pron-record" id="pron-record" aria-pressed="false" aria-labelledby="pron-record-label" ${micSupported() ? '' : 'disabled'}>${icon('speaking')}</button>
         <div id="pron-record-label">Record</div>
-        <label class="pron-accent">Accent <select class="input" id="pron-accent"><option value="en-GB">British English</option><option value="en-US">American English</option><option value="en-AU">Australian English</option></select></label>
+        <label class="pron-accent">Accent <select class="input" id="pron-accent"><option value="en-GB">British English</option><option value="en-US">American English</option><option value="en-CA">Canadian English</option><option value="en-AU">Australian English</option></select></label>
+        <p class="small muted" id="pron-voice" hidden></p>
         <p class="small muted">${!micSupported() ? 'Open the HTTPS site in a browser with microphone access.' : !sttSupported() ? 'You can record and replay here. This browser has no speech recognition.' : 'Your browser may use an online speech service. Replay is kept in this tab.'}</p>
       </div>
     </section>`);
     const record = $('#pron-record', card);
     const accent = $('#pron-accent', card);
+
+    accent.value = selectedAccent;
+    const voiceNote = $('#pron-voice', card);
+    async function updateVoiceNote() {
+      await voicesReady;
+      const voice = pickVoice(accent.value);
+      voiceNote.hidden = accent.value !== 'en-CA' || voice?.lang.replace('_', '-').toLowerCase() === 'en-ca';
+      voiceNote.textContent = 'Canadian recognition is selected. Your device will use its available voice for playback.';
+    }
+    accent.onchange = () => {
+      selectedAccent = accent.value;
+      stopSpeaking();
+      updateVoiceNote();
+    };
+    updateVoiceNote();
+    async function playExample(text, rate, message) {
+      audio.pause();
+      await voicesReady;
+      if (closed || attempt || !card.isConnected) return;
+      stopSpeaking();
+      try {
+        await speak(text, { accent: accent.value, rate });
+      } catch {
+        message.textContent = 'The example voice could not play. Try another browser or accent.';
+      }
+    }
+    card.onclick = e => {
+      const button = e.target.closest('[data-practice]');
+      if (!button || attempt) return;
+      soundDialog?.close();
+      const { practice, value, heard } = button.dataset;
+      const guide = practice === 'sound' ? soundGuide(value) : null;
+      const heardGuide = practice === 'sound' ? soundGuide(heard || '') : null;
+      const example = guide?.[0] || (practice === 'word' ? value : target);
+      const contrast = heard && heard !== value && (practice === 'word' ? heard : heardGuide?.[0]);
+      soundDialog = modal(html`
+        <h2>${guide ? `/${value}/ as in “${example}”` : `Practise ${practice === 'word' ? '“' + value + '”' : '/'+value+'/'}`}</h2>
+        <p>${guide?.[1] || 'Listen slowly, repeat, then say it again at normal speed.'}</p>
+        ${guide ? html`<p><strong>Try saying</strong> ${guide[2]}</p>` : ''}
+        ${contrast ? html`<p>Compare with ${practice === 'sound' ? `/${heard}/ as in “${contrast}”` : `the word “${contrast}”`}.</p>` : ''}
+        <div class="row">${ttsSupported() ? html`
+          <button class="btn" data-example="${example}" data-rate="0.78">${icon('volume')} Hear ${example}</button>
+          ${contrast ? html`<button class="btn secondary" data-example="${contrast}" data-rate="0.78">Hear ${contrast}</button>` : ''}
+          ${example !== target ? html`<button class="btn secondary" data-example="${target}" data-rate="1">Hear ${target}</button>` : ''}
+        ` : ''}
+        <button class="btn secondary" data-close>Done</button></div>
+        <p data-audio-status role="status"></p>`, { onClose: () => { soundDialog = null; stopSpeaking(); } });
+      soundDialog.el.setAttribute('aria-label', 'Pronunciation coaching');
+      const dialog = soundDialog.el;
+      dialog.addEventListener('click', event => {
+        const play = event.target.closest('[data-example]');
+        if (play) playExample(play.dataset.example, +play.dataset.rate, $('[data-audio-status]', dialog));
+      });
+    };
+
     const feedback = $('#pron-feedback', card);
     const players = [...card.querySelectorAll('[data-listen]')];
     const replay = $('#pron-replay', card);
@@ -154,9 +421,7 @@ export function pronunciation(el, initialWord = '') {
     for (const button of players) button.onclick = () => {
       audio.pause();
       stopSpeaking();
-      speak(target, { accent: accent.value, rate: Number(button.dataset.listen) }).catch(() => {
-        feedback.textContent = 'The example voice could not play. Try another accent or browser.';
-      });
+      playExample(target, Number(button.dataset.listen), status);
     };
 
     function restoreControls() {
@@ -201,6 +466,7 @@ export function pronunciation(el, initialWord = '') {
         }
         const wordComparison = align(targetWords, heardWords).map(({ expected, heard, cost }) => ({
           label: expected || heard,
+          heard,
           state: cost === 0 ? 'match' : 'retry'
         }));
         if (audioUrl) {
@@ -212,9 +478,9 @@ export function pronunciation(el, initialWord = '') {
         else setStatus('The browser recognized your words. Compare your recording with the coach for stress and rhythm.', 'match');
         setHTML(feedback, html`
           ${heard ? html`<p><strong>Browser heard</strong> ${heard}</p>
-            ${chips(wordComparison, { match: 'Recognized', retry: 'Try again' })}
+            ${chips(wordComparison, { match: 'Recognized', retry: 'Try again' }, 'word')}
             ${soundComparison.length ? html`<h3>Sound comparison</h3>
-              ${chips(soundComparison, { match: 'Same sound', close: 'Similar sound', retry: 'Different or missing' })}
+              ${chips(soundComparison, { match: 'Same sound', close: 'Similar sound', retry: 'Different or missing' }, 'sound')}
               <p class="small muted">These colors compare dictionary sounds for the target and the word the browser heard. Use playback to check how you said them.</p>` : ''}
             ${differences.length ? html`<ul>${differences.map(d => html`<li>${d.expected && d.heard ? html`Try <strong>${d.expected}</strong> again. The browser heard <strong>${d.heard}</strong>.` : d.expected ? html`The browser missed <strong>${d.expected}</strong>. Practise it on its own first.` : html`The browser picked up an extra word, <strong>${d.heard}</strong>.`}</li>`)}</ul>` : ''}
             <p class="small muted">This comparison uses recognized words. Use the sound tips and playback to check individual sounds.</p>`
@@ -285,6 +551,7 @@ export function pronunciation(el, initialWord = '') {
   return () => {
     closed = true;
     lookup?.abort();
+    soundDialog?.close();
     stopSpeaking();
     clearAudio();
     if (attempt) {

@@ -1,6 +1,7 @@
 import { get, post } from '../api.js';
 import { html, setHTML, fresh, icon, toast, loading, errorBox, fmtBand, fmtDate, modal, sampleTag } from '../ui.js';
 import { navigate, state } from '../app.js';
+import { openCustomPractice } from './custom-practice.js';
 
 export async function render(root) {
   root = fresh(root); loading(root);
@@ -11,6 +12,7 @@ export async function render(root) {
   const row = (p, task) => html`<tr><td class="small">${p.text.slice(0, 150)}${p.text.length > 150 ? '…' : ''}</td><td>${p.kind || p.type || p.tone || ''}</td><td><button class="btn sm secondary" data-p="${p.id}" data-task="${task}" data-mode="learning">Practise</button> <button class="btn sm ghost" data-p="${p.id}" data-task="${task}" data-mode="exam">Timed</button></td></tr>`;
   setHTML(root, html`<h1>Writing</h1>
     <p class="muted">Write in a distraction-free editor with a live word count. Feedback covers all four criteria, with corrections, paragraph comments, an improved version and sample answers. ${state.ai?.available ? `Evaluation uses ${state.ai.model} on this device.` : html`<strong>The local AI isn't running</strong>, so feedback is rule-based (length, structure, linking, variety, common errors) and capped at band 7.`}</p>
+    <div class="card mb row between"><div><h2>Custom practice</h2><p class="muted">Paste text or upload screenshots to start a timed writing practice.</p></div><button class="btn" id="custom-practice-open">Use my prompt</button></div>
     <div class="grid g3 mb">
       <div class="card"><h3>Task 2 essay</h3><p class="small muted">40 minutes · 250+ words</p><button class="btn block" data-quick="2">Start a new essay</button></div>
       <div class="card"><h3>Task 1 ${gt ? 'letter' : 'report'}</h3><p class="small muted">20 minutes · 150+ words</p><button class="btn block" data-quick="1">Start Task 1</button></div>
@@ -25,6 +27,7 @@ export async function render(root) {
       <div class="card"><h2>Your writing</h2>${hist.length ? html`<table><tbody>${hist.slice(0, 15).map(h => html`<tr><td><a href="#/attempt/${h.id}">${h.title}</a></td><td>${h.status === 'grading' ? html`<span class="chip info">evaluating</span>` : h.status === 'error' ? html`<span class="chip bad">failed</span>` : html`<strong>${fmtBand(h.band)}</strong>`}</td><td class="small muted">${fmtDate(h.at)}</td></tr>`)}</tbody></table>` : html`<div class="empty small">Nothing submitted yet.</div>`}</div>
     </div>`);
   const start = async (b, body) => { b.disabled = true; try { const r = await post('/practice/start', { skill: 'writing', ...body }); navigate(`#/attempt/${r.attempt.id}`); } catch (er) { toast(er.message, 'bad'); b.disabled = false; } };
+  root.querySelector('#custom-practice-open').onclick = () => openCustomPractice('writing');
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.quick) start(b, { task: +b.dataset.quick, mode: 'learning' });

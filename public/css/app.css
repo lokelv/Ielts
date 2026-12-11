@@ -458,3 +458,6 @@ button.pron-stressed { font-weight: 700; border-bottom: 3px solid var(--primary)
 .yt-answer .input { margin-top: 6px; max-width: 360px; }
 .yt-prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .yt-question-import summary { cursor: pointer; font-weight: 600; }
+
+.yt-reading-passage { max-height: 75vh; overflow: auto; }
+@media (max-width: 780px) { .yt-reading-passage { max-height: none; } }

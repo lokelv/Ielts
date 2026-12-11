@@ -1,6 +1,7 @@
 import { get, post } from '../api.js';
 import { html, setHTML, fresh, icon, toast, loading, errorBox, fmtBand, fmtDate } from '../ui.js';
 import { navigate, state } from '../app.js';
+import { openCustomPractice } from './custom-practice.js';
 import { micSupported, sttSupported, ttsSupported, micPermission } from '../speech.js';
 
 export async function render(root) {
@@ -12,6 +13,7 @@ export async function render(root) {
   const insecure = !window.isSecureContext;
   setHTML(root, html`<h1>Speaking</h1>
     <p class="muted">A virtual examiner asks the questions out loud. Your answer is recorded, transcribed by your browser and analysed for fluency, pauses, fillers, vocabulary and grammar. ${state.ai?.available ? `Feedback also uses ${state.ai.model} on this device.` : 'Without the local AI, feedback is rule-based.'}</p>
+    <div class="card mb row between"><div><h2>Custom practice</h2><p class="muted">Paste text or upload screenshots to start a timed speaking practice.</p></div><button class="btn" id="custom-practice-open">Use my questions</button></div>
     <div class="card mb"><h3>Your device</h3><div class="row">
       <span class="chip ${micSupported() ? (perm === 'denied' ? 'bad' : 'ok') : 'bad'}">Microphone: ${!micSupported() ? 'unavailable' : perm === 'denied' ? 'blocked' : perm === 'granted' ? 'allowed' : 'will ask'}</span>
       <span class="chip ${sttSupported() ? 'ok' : 'warn'}">Speech-to-text: ${sttSupported() ? 'available' : 'not supported'}</span>
@@ -27,6 +29,7 @@ export async function render(root) {
         <h3 class="mt">Cue card topics</h3><div class="row">${c.speaking.cards.map(x => html`<span class="chip">${x.topic}</span>`)}</div></div>
       <div class="card"><h2>History</h2>${hist.length ? html`<table><tbody>${hist.slice(0, 15).map(h => html`<tr><td><a href="#/attempt/${h.id}">${h.title}</a></td><td>${h.status === 'grading' ? html`<span class="chip info">evaluating</span>` : html`<strong>${fmtBand(h.band)}</strong>`}</td><td class="small muted">${fmtDate(h.at)}</td></tr>`)}</tbody></table>` : html`<div class="empty small">No speaking practice yet.</div>`}</div>
     </div>`);
+  root.querySelector('#custom-practice-open').onclick = () => openCustomPractice('speaking');
   root.addEventListener('click', async e => {
     const b = e.target.closest('[data-part]'); if (!b) return;
     b.disabled = true;

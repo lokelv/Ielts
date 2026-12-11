@@ -8,10 +8,11 @@ const minWords = t => t === 1 ? 150 : 250;
 
 export function promptBlock(t) {
   const p = t.prompt;
-  return html`<div class="card flat mb"><div class="row between"><div class="label">Writing Task ${t.task}${p.generated ? ' · AI-generated prompt' : ''}</div>${sampleTag()}</div>
-    <p style="font-weight:600;margin-top:8px">${p.text}</p>
+  return html`<div class="card flat mb"><div class="row between"><div class="label">Writing Task ${t.task}${p.generated ? ' · AI-generated prompt' : ''}</div>${p.custom ? html`<span class="chip">Your prompt</span>` : sampleTag()}</div>
+    <p class="yt-prompt" style="font-weight:600;margin-top:8px">${p.text}</p>
     ${p.bullets && !p.text.includes(p.bullets[0]) ? html`<ul>${p.bullets.map(b => html`<li>${b}</li>`)}</ul>` : ''}
     ${p.chart ? task1Visual(p.chart, p.kind) : ''}
+    ${p.image ? html`<img src="${p.image}" alt="Chart or reference for this writing task" style="display:block;max-width:100%;height:auto">` : ''}
     <p class="small muted" style="margin:8px 0 0">${t.task === 1 ? `Spend about 20 minutes. Write at least 150 words.${p.tone ? ` Tone: ${p.tone}.` : ''}` : 'Spend about 40 minutes. Write at least 250 words.'}</p></div>`;
 }
 
@@ -63,6 +64,7 @@ function taskFeedback(t, attempt) {
   return html`<div class="card mb">
     <div class="card-h"><h2>Task ${t.task}</h2><div class="row"><span class="chip ${t.method === 'ai' ? 'accent' : 'warn'}">${t.method === 'ai' ? `AI estimate · ${t.model}` : 'Rule-based estimate'}</span><span class="estimate-label">Estimated band</span> <strong style="font-size:1.4rem">${t.taskBand != null ? (+t.taskBand).toFixed(1) : '—'}</strong></div></div>
     ${promptBlock({ task: t.task, prompt: t.prompt })}
+    ${t.prompt.image ? html`<p class="small muted">Chart feedback uses the written prompt and any figures you included as text.</p>` : ''}
     ${t.aiNote ? html`<div class="notice warn mb small">${t.aiNote}</div>` : ''}
     ${t.summary ? html`<p>${t.summary}</p>` : ''}
     <div class="grid g2">

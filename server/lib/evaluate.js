@@ -24,8 +24,8 @@ Return JSON exactly in this shape:
 "structure":"analysis of the essay/report structure",
 "nextSteps":["specific action 1","specific action 2","specific action 3"],
 "improvedVersion":"a rewritten version of the candidate's response at about one band higher, keeping their ideas"}
-Use at most 12 corrections and 6 vocabulary items. "original" must be copied exactly from the candidate text.`;
-  const user = `Test: IELTS ${testType === 'general' ? 'General Training' : 'Academic'} Writing Task ${task}.\nQuestion: ${prompt.text}${prompt.chart ? `\nChart data (JSON): ${JSON.stringify(prompt.chart)}` : ''}\n\nMeasured statistics (computed, reliable): ${JSON.stringify({ words: rules.stats.words, paragraphs: rules.stats.paragraphs, sentences: rules.stats.sentences, linkingDevices: Object.keys(rules.stats.linkers).length, detectedErrors: rules.errors.length })}\n\nCandidate response:\n"""\n${text}\n"""`;
+Check spelling, capitalization, sentence endings, punctuation, apostrophes, and grammatical agreement. Use at most 12 corrections and 6 vocabulary items. "original" must be copied exactly from the candidate text.`;
+  const user = `Test: IELTS ${testType === 'general' ? 'General Training' : 'Academic'} Writing Task ${task}.\nQuestion: ${prompt.text}${prompt.chart ? `\nChart data (JSON): ${JSON.stringify(prompt.chart)}` : ''}${prompt.image ? '\nA chart image was displayed to the learner. You only have the prompt text. Explain any limits on checking chart accuracy.' : ''}\n\nMeasured statistics (computed, reliable): ${JSON.stringify({ words: rules.stats.words, paragraphs: rules.stats.paragraphs, sentences: rules.stats.sentences, linkingDevices: Object.keys(rules.stats.linkers).length, detectedErrors: rules.errors.length })}\n\nCandidate response:\n"""\n${text}\n"""`;
   try {
     const out = await ai.completeJSON({ system, messages: [{ role: 'user', content: user }], timeoutMs: 240000, temperature: 0.2 }, o => validCrit(o, ['ta', 'cc', 'lr', 'gra']));
     const criteria = Object.fromEntries(['ta', 'cc', 'lr', 'gra'].map(k => [k, clamp9(out.criteria[k])]));

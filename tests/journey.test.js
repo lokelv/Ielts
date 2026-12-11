@@ -188,3 +188,28 @@ test('General Training Reading opens, resumes with saved answers and submits', a
   const { findSet } = await import('../server/lib/content.js');
   for (const id of ['GTA1', 'GTA2', 'GTB1', 'GTB2']) assert.equal(findSet(id)?.id, id);
 });
+
+test('custom Writing and Speaking start timed attempts and produce feedback', async () => {
+  await newUser('custom-practice@test.com', { testType: 'academic' });
+  const writing = await call('POST /api/practice/start', { body: { skill: 'writing', mode: 'exam', task: 2, custom: { text: 'Should cities provide free buses?' } } });
+  assert.equal(writing.tasks[0].prompt.text, 'Should cities provide free buses?');
+  assert.equal(writing.attempt.state.remaining, 2400);
+  const text = 'many people colour their homes. i dont think this is proffitable,however it supports the local economy';
+  await call('POST /api/attempts/:id/submit', { params: { id: writing.attempt.id }, body: { texts: { 2: text }, elapsed: 40 } });
+  assert.equal(await waitGraded(writing.attempt.id), 'submitted');
+  const savedWriting = await call('GET /api/attempts/:id', { params: { id: writing.attempt.id } });
+  const task = savedWriting.result.tasks[2];
+  assert.ok(task.errors.some(error => error.original === 'proffitable' && error.suggestion === 'profitable'));
+  assert.ok(task.errors.some(error => error.original === 'dont' && error.suggestion === "don't"));
+  assert.ok(!task.errors.some(error => error.original === 'colour' || error.suggestion === 'cont'));
+  assert.match(task.corrected, /^Many people.*\. I don't.*local economy\.$/);
+  const speaking = await call('POST /api/practice/start', { body: { skill: 'speaking', part: 'full', mode: 'exam', custom: {
+    part1: '1. Where do you live?', cue: 'Describe a visit to a library.\n- When you visited', part3: 'Should libraries offer online courses?'
+  } } });
+  assert.deepEqual(speaking.speaking.part1, ['Where do you live?']);
+  assert.deepEqual(speaking.speaking.card.points, ['When you visited']);
+  assert.deepEqual(speaking.speaking.part3, ['Should libraries offer online courses?']);
+  assert.equal(speaking.attempt.state.remaining, 900);
+  await assert.rejects(call('POST /api/practice/start', { body: { skill: 'speaking', part: '2', mode: 'exam', custom: { cue: ' ' } } }), /cue card/);
+  await assert.rejects(call('POST /api/practice/start', { body: { skill: 'writing', mode: 'exam', custom: { text: 'Describe the chart.', image: 'https://example.test/remote.jpg' } } }), /attachment/);
+});

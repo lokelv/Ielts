@@ -69,8 +69,10 @@ function timerText(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export function youtubeListening(el, accountId) {
-  const storageKey = 'ielts-coach:youtube:' + location.pathname + ':' + accountId;
+export function youtubeListening(el, accountId, { reading = false } = {}) {
+  const title = reading ? 'Custom Reading' : 'YouTube Listening';
+  const home = reading ? '#/reading' : '#/listening';
+  const storageKey = 'ielts-coach:' + (reading ? 'custom-reading:' : 'youtube:') + location.pathname + ':' + accountId;
   let test = null;
   let interval;
   let scan;
@@ -79,8 +81,8 @@ export function youtubeListening(el, accountId) {
   let storageAvailable = true;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved && /^[a-zA-Z0-9_-]{11}$/.test(saved.video?.id)
-      && Number.isSafeInteger(saved.video.seconds) && saved.video.seconds >= 0 && saved.video.seconds <= 86400
+    if (saved && (reading ? typeof saved.passage === 'string' && !!saved.passage.trim() :
+      /^[a-zA-Z0-9_-]{11}$/.test(saved.video?.id) && Number.isSafeInteger(saved.video.seconds) && saved.video.seconds >= 0 && saved.video.seconds <= 86400)
       && Array.isArray(saved.answers) && saved.answers.length >= 1 && saved.answers.length <= 40
       && saved.answers.every(answer => typeof answer === 'string') && Number.isFinite(saved.endAt)) test = saved;
   } catch { storageAvailable = false; }
@@ -109,8 +111,9 @@ export function youtubeListening(el, accountId) {
     input.onchange = async () => {
       const files = [...input.files];
       if (!files.length || scan) return;
-      if (files.length > 10 || files.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024)) {
-        status.textContent = 'Choose up to 10 PNG, JPEG, or WebP screenshots, each under 10 MB.';
+      const isText = file => mode === 'questions' && (file.type === 'text/plain' || /\.txt$/i.test(file.name));
+      if (files.length > 10 || files.some(file => (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) && !isText(file)) || file.size > 10 * 1024 * 1024)) {
+        status.textContent = 'Choose up to 10 supported files, each under 10 MB.';
         input.value = '';
         return;
       }
@@ -119,12 +122,14 @@ export function youtubeListening(el, accountId) {
       input.disabled = true;
       status.textContent = 'Loading the text reader…';
       try {
-        const text = await readAnswerImages(files, {
+        const imageFiles = files.filter(file => !isText(file));
+        const parts = await Promise.all(files.filter(isText).map(file => file.text()));
+        if (imageFiles.length) parts.push(await readAnswerImages(imageFiles, {
           mode,
           signal: controller.signal,
-          onPage: page => { status.textContent = 'Reading screenshot ' + page + ' of ' + files.length + '…'; }
-        });
-        if (testOpen && !controller.signal.aborted) receive(text.trim());
+          onPage: page => { status.textContent = 'Reading screenshot ' + page + ' of ' + imageFiles.length + '…'; }
+        }));
+        if (testOpen && !controller.signal.aborted) receive(parts.join('\n\n').trim());
       } catch {
         if (testOpen && !controller.signal.aborted) status.textContent = 'The screenshot could not be read. Try again or paste the text.';
       } finally {
@@ -137,20 +142,25 @@ export function youtubeListening(el, accountId) {
 
   function showSetup() {
     setHTML(el, html`
-      <div class="row between mb"><h1>YouTube Listening</h1><a class="btn secondary" href="#/listening">Built-in practice</a></div>
+      <div class="row between mb"><h1>${title}</h1><a class="btn secondary" href="${home}">Built-in practice</a></div>
       <form class="card stack" id="yt-setup">
-        <p>Paste an IELTS Listening video. Follow its questions on the video or a separate worksheet and enter your answers here.</p>
-        <label class="field"><span>YouTube link</span><input class="input" name="link" type="url" required placeholder="https://www.youtube.com/watch?v=…" maxlength="2048"></label>
+
+        ${reading ? html`
+          <label class="field"><span>Upload passage screenshots or text files</span><input class="input" id="yt-passage-images" type="file" accept="image/png,image/jpeg,image/webp,.txt,text/plain" multiple></label>
+          <p class="small muted" id="yt-passage-status" role="status">Paste or upload your reading passage, then review its text.</p>
+          <label class="field"><span>Reading passage</span><textarea class="input" name="passage" rows="7" maxlength="40000" required></textarea></label>`
+        : html`<p>Paste an IELTS Listening video. Follow its questions on the video or a separate worksheet and enter your answers here.</p>
+        <label class="field"><span>YouTube link</span><input class="input" name="link" type="url" required placeholder="https://www.youtube.com/watch?v=…" maxlength="2048"></label>`}
         <div class="grid g2">
           <label class="field"><span>Questions</span><input class="input" name="questions" type="number" min="1" max="40" step="1" value="40" required></label>
-          <label class="field"><span>Time limit (minutes)</span><input class="input" name="minutes" type="number" min="1" max="120" step="1" value="30" required></label>
+          <label class="field"><span>Time limit (minutes)</span><input class="input" name="minutes" type="number" min="1" max="120" step="1" value="${reading ? 20 : 30}" required></label>
         </div>
 
-        <details class="yt-question-import">
-          <summary>Add your questions (optional)</summary>
+        <details class="yt-question-import" ${reading ? 'open' : ''}>
+          <summary>Add your questions${reading ? '' : ' (optional)'}</summary>
           <div class="stack mt">
-            <label class="field"><span>Upload question screenshots</span>
-              <input class="input" id="yt-question-images" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+            <label class="field"><span>Upload question screenshots or text files</span>
+              <input class="input" id="yt-question-images" type="file" accept="image/png,image/jpeg,image/webp,.txt,text/plain" multiple>
             </label>
             <p class="small muted" id="yt-question-status" role="status">You can upload several screenshots or paste the questions. Review any scanned text before starting.</p>
             <label class="field"><span>Question text</span>
@@ -186,12 +196,22 @@ export function youtubeListening(el, accountId) {
       questionsInput.value = [questionsInput.value.trim(), text].filter(Boolean).join('\n\n').slice(0, 24000);
       showQuestionCount();
     });
+    if (reading) {
+      const passage = setup.elements.passage;
+      const status = $('#yt-passage-status', el);
+      bindScanner($('#yt-passage-images', el), status, 'questions', text => {
+        if (!text) { status.textContent = 'No text was found. Try a clearer screenshot or paste the passage.'; return; }
+        const full = [passage.value.trim(), text].filter(Boolean).join('\n\n');
+        passage.value = full.slice(0, passage.maxLength);
+        status.textContent = full.length > passage.maxLength ? 'The passage reached its size limit. Review the text.' : 'Passage imported. Review it before starting.';
+      });
+    }
     setup.onsubmit = event => {
       event.preventDefault();
       const form = event.currentTarget;
       if (scan) return;
-      const video = parseYouTubeLink(form.elements.link.value);
-      if (!video) {
+      const video = reading ? null : parseYouTubeLink(form.elements.link.value);
+      if (!reading && !video) {
         const error = $('#yt-error', el);
         error.hidden = false;
         error.textContent = 'Enter a link to a specific YouTube video.';
@@ -201,10 +221,12 @@ export function youtubeListening(el, accountId) {
       const questions = form.elements.questions.valueAsNumber;
       const minutes = form.elements.minutes.valueAsNumber;
       if (!Number.isInteger(questions) || questions < 1 || questions > 40 || !Number.isInteger(minutes) || minutes < 1 || minutes > 120) return;
+      const passage = reading ? form.elements.passage.value.trim() : '';
+      if (reading && !passage) { toast('Enter a reading passage before starting.', 'bad'); return; }
       const imported = parseQuestionSheet(form.elements.questionText.value);
       const firstQuestion = imported.questions.size ? Math.min(...imported.questions.keys()) : 1;
       const highest = imported.questions.size ? Math.max(...imported.questions.keys()) : firstQuestion;
-      if (form.elements.questionText.value.trim() && (!imported.questions.size || highest >= firstQuestion + questions || firstQuestion + questions > 41)) {
+      if ((reading || form.elements.questionText.value.trim()) && (!imported.questions.size || highest >= firstQuestion + questions || firstQuestion + questions > 41)) {
         const error = $('#yt-error', el);
         error.hidden = false;
         error.textContent = 'Check the question numbering and count. Use numbers from 1 to 40 and include room for every imported question.';
@@ -212,7 +234,7 @@ export function youtubeListening(el, accountId) {
         return;
       }
       test = {
-        video, firstQuestion, answers: Array(questions).fill(''),
+        video, passage, firstQuestion, answers: Array(questions).fill(''),
         questions: Array.from({ length: questions }, (_, index) => imported.questions.get(firstQuestion + index) || ''),
         instructions: imported.instructions, flags: [], endAt: Date.now() + minutes * 60000
       };
@@ -222,12 +244,12 @@ export function youtubeListening(el, accountId) {
   }
 
   function showResults() {
-    const watch = videoLinks(test.video).watch;
+    const watch = reading ? '' : videoLinks(test.video).watch;
     setHTML(el, html`
-      <div class="row between mb"><h1>YouTube Listening results</h1><button class="btn secondary" id="yt-new">New YouTube test</button></div>
+      <div class="row between mb"><h1>${title} results</h1><button class="btn secondary" id="yt-new">New test</button></div>
       <div class="card stack mb">
         <p><strong>${test.timedOut ? 'Time is up.' : 'Answer sheet submitted.'}</strong> ${test.answers.filter(answer => answer.trim()).length} of ${test.answers.length} answered.</p>
-        <a href="${watch}" target="_blank" rel="noopener noreferrer">Review the video on YouTube ↗</a>
+        ${watch ? html`<a href="${watch}" target="_blank" rel="noopener noreferrer">Review the video on YouTube ↗</a>` : ''}
         <form id="yt-grade" class="stack">
           <label class="field"><span>Read answer key from screenshots</span>
             <input class="input" id="yt-key-images" type="file" accept="image/png,image/jpeg,image/webp" multiple>
@@ -287,7 +309,7 @@ export function youtubeListening(el, accountId) {
       showScore(rows);
     };
     $('#yt-new', el).onclick = async () => {
-      if (!await confirmDialog('Replace this answer sheet with a new test?', { title: 'New YouTube test', ok: 'Start over' }) || !testOpen) return;
+      if (!await confirmDialog('Replace this answer sheet with a new test?', { title: 'New test', ok: 'Start over' }) || !testOpen) return;
       scan?.abort();
       scan = null;
       test = null;
@@ -300,18 +322,18 @@ export function youtubeListening(el, accountId) {
     if (!test) return showSetup();
     if (test.finished) return showResults();
     if (Date.now() >= test.endAt) return finish(true);
-    const { embed, watch } = videoLinks(test.video);
+    const links = reading ? null : videoLinks(test.video);
     setHTML(el, html`
-      <div class="row between mb"><h1>YouTube Listening</h1><div class="row"><strong id="yt-clock" aria-label="Time remaining"></strong><button class="btn" id="yt-submit">Submit answers</button></div></div>
+      <div class="row between mb"><h1>${title}</h1><div class="row"><strong id="yt-clock" aria-label="Time remaining"></strong><button class="btn" id="yt-submit">Submit answers</button></div></div>
       <div class="grid youtube-listening-grid">
-        <section class="card youtube-listening-video" aria-label="Listening video">
-          <iframe src="${embed}" title="YouTube IELTS Listening video" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
-          <p class="small muted">Press play when ready. If the video can’t play here, <a href="${watch}" target="_blank" rel="noopener noreferrer">open it on YouTube ↗</a>. Your timer and answers will stay here.</p>
-        </section>
+        ${reading ? html`<section class="card youtube-listening-video yt-reading-passage" aria-label="Reading passage"><h2>Passage</h2><div class="yt-prompt">${test.passage}</div></section>` : html`<section class="card youtube-listening-video" aria-label="Listening video">
+          <iframe src="${links.embed}" title="YouTube IELTS Listening video" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+          <p class="small muted">Press play when ready. If the video can’t play here, <a href="${links.watch}" target="_blank" rel="noopener noreferrer">open it on YouTube ↗</a>. Your timer and answers will stay here.</p>
+        </section>`}
         <section class="card" aria-label="Answer sheet">
           <h2>Answer sheet</h2>
           <p id="yt-count" class="small muted"></p>
-${test.instructions ? html`<div class="instr yt-prompt">${test.instructions}</div>` : ''}
+          ${test.instructions ? html`<div class="instr yt-prompt">${test.instructions}</div>` : ''}
           <div class="youtube-answer-grid ${test.questions?.some(Boolean) ? 'yt-imported' : ''}">${test.answers.map((answer, i) => html`
             <div class="yt-answer">
               <div class="row between">
@@ -346,7 +368,7 @@ ${test.instructions ? html`<div class="instr yt-prompt">${test.instructions}</di
       save();
     };
     $('#yt-submit', el).onclick = async () => {
-      if (await confirmDialog('Finish this YouTube listening test and show your answers?', { title: 'Submit answers', ok: 'Submit' }) && testOpen) finish(Date.now() >= test.endAt);
+      if (await confirmDialog('Finish this practice test and show your answers?', { title: 'Submit answers', ok: 'Submit' }) && testOpen) finish(Date.now() >= test.endAt);
     };
     const tick = () => {
       const seconds = Math.max(0, Math.ceil((test.endAt - Date.now()) / 1000));

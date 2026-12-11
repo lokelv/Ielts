@@ -8,6 +8,7 @@ export async function render(root, { params, query = {} }) {
   root = fresh(root);
   const skill = params[0];
   if (skill === 'listening' && query.source === 'youtube') return youtubeListening(root, state.user?.id ?? 'local');
+  if (skill === 'reading' && query.source === 'custom') return youtubeListening(root, state.user?.id ?? 'local', { reading: true });
   loading(root);
   let c, lessons;
   try { [c, lessons] = await Promise.all([get('/practice/catalog'), get('/lessons')]); } catch (e) { return errorBox(root, e, () => render(root, { params })); }
@@ -16,6 +17,7 @@ export async function render(root, { params, query = {} }) {
   setHTML(root, html`<h1>${cap(skill)}</h1>
     <p class="muted">${skill === 'listening' ? 'Recordings are read aloud by your browser\'s built-in voices. Scripts are written for British, American, Australian, Irish, Canadian and Indian speakers; how many accents you actually hear depends on the voices your device has (Microsoft Edge\'s natural voices cover the most). Learning mode lets you pause, slow down, replay and read the transcript; exam mode plays once.' : 'Highlight text, save new words, and see the exact evidence for every answer afterwards. Exam mode adds a strict timer.'}</p>
     ${skill === 'listening' ? html`<div class="card mb"><div class="row between"><div><h2>Practise with YouTube</h2><p class="muted">Use an IELTS video with its own questions and a timed answer sheet.</p></div><a class="btn" href="#/listening?source=youtube">Use a YouTube video</a></div></div>` : ''}
+    ${skill === 'reading' ? html`<div class="card mb row between"><div><h2>Custom practice</h2><p class="muted">Upload your own passage and questions, then answer them against a timer.</p></div><a class="btn" href="#/reading?source=custom">Use my passage</a></div>` : ''}
     <div class="card mb"><h2>Quick start</h2><div class="row">
       <button class="btn" data-go="learning">${icon('play', 'width="15" height="15"')} Next set — learning mode</button>
       <button class="btn secondary" data-go="exam">Next set — exam mode (timed)</button>

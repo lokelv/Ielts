@@ -55,6 +55,40 @@ function pickPrompt(uid, task, testType) {
   if (task === 2) return generateTask2(Date.now() % 100000);
   return pool[Math.floor(Math.random() * pool.length)];
 }
+
+function customText(value, max, label) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > max) throw err(400, label);
+  return value.trim();
+}
+
+function customWritingPrompt(input) {
+  const text = customText(input.text, 6000, 'Enter a writing prompt of up to 6,000 characters.');
+  const image = input.image || null;
+  if (image && (typeof image !== 'string' || image.length > 2000000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+    throw err(400, 'The writing attachment must be a supported image under 1.5 MB after resizing.');
+  }
+  return { id: 'custom-' + Date.now(), text, custom: true, image };
+}
+
+function customSpeakingContent(input, part) {
+  const lines = (text, label, max) => {
+    const items = customText(text, 6000, 'Enter ' + label + ' before starting.').split(/\r?\n/).map(line =>
+      line.trim().replace(/^\s*(?:[-•*]\s+|\d{1,2}[.)]\s*)/, '')).filter(Boolean);
+    if (!items.length || items.length > max || items.some(item => item.length > 1500)) {
+      throw err(400, 'Use 1–' + max + ' lines for ' + label + '.');
+    }
+    return items;
+  };
+  const common = { part, custom: true, examiner: EXAMINER, topic: 'Custom speaking practice' };
+  if (part === '1' || part === '3') {
+    return { ...common, questions: lines(part === '1' ? input.part1 : input.part3, 'the speaking questions', 8) };
+  }
+  const [card, ...points] = lines(input.cue, 'the cue card', 9);
+  const cueCard = { card, points, topic: common.topic, part3: [] };
+  if (part === '2') return { ...common, card: cueCard };
+  return { ...common, card: cueCard, part1: lines(input.part1, 'Part 1 questions', 8), part3: lines(input.part3, 'Part 3 questions', 8) };
+}
+
 function speakingContent(uid, part, quick = false) {
   const usedCards = new Set(all("SELECT json_extract(content_ref,'$.cardId') c FROM attempts WHERE user_id=? AND skill='speaking'", uid).map(r => r.c));
   const usedTopics = all("SELECT json_extract(content_ref,'$.topic') t FROM attempts WHERE user_id=? AND skill='speaking' ORDER BY id DESC LIMIT 6", uid).map(r => r.t);
@@ -137,12 +171,12 @@ function postProcess(attempt, result) {
       harvestVocab(uid, t.text, 'writing', today, 2);
       if ((t.stats?.words || 0) >= (t.task === 1 ? 75 : 120)) addXP(uid, 15, 'writing');
     }
-    if (isPractice && !ref.micro && result.band != null) updatePredicted(uid, 'writing', result.band, ref.task === 2 ? 0.25 : 0.15, attempt.id);
+    if (isPractice && !ref.custom && !ref.micro && result.band != null) updatePredicted(uid, 'writing', result.band, ref.task === 2 ? 0.25 : 0.15, attempt.id);
   }
   if (attempt.skill === 'speaking') {
     for (const e of (result.errors || []).slice(0, 8)) addMistake(uid, { section: 'speaking', category: 'grammar', qtype: `part${ref.part}`, question: e.original, user_answer: e.original, correct: e.suggestion, explanation: e.explanation, lesson_ref: `grammar:${lessonForError(e)}`, source: attempt.kind }, today);
     if ((result.stats?.words || 0) >= 40) addXP(uid, 15, 'speaking');
-    if (isPractice && result.band != null && (result.stats?.words || 0) >= 60) updatePredicted(uid, 'speaking', result.band, 0.2, attempt.id);
+    if (isPractice && !ref.custom && result.band != null && (result.stats?.words || 0) >= 60) updatePredicted(uid, 'speaking', result.band, 0.2, attempt.id);
   }
   if (attempt.task_id) run("UPDATE plan_tasks SET status='done', completed_at=datetime('now'), result=? WHERE id=? AND user_id=?", JSON.stringify({ band: result.band ?? null, raw: result.raw ?? null, total: result.total ?? null, attemptId: attempt.id }), attempt.task_id, uid);
   if (attempt.assessment_id) {
@@ -461,10 +495,13 @@ export const routes = {
       ref = { setId: set.id, repeat, ...(b.short ? { groups: [0] } : {}) };
     } else if (skill === 'writing') {
       const task = +b.task === 1 ? 1 : 2;
-      let prompt = b.prompt && b.prompt.text ? { ...b.prompt, id: b.prompt.id || `AI-${Date.now()}` } : b.promptId ? (task === 1 ? task1Prompt(b.promptId) : task2Prompt(b.promptId)) : null;
+      let prompt = b.custom ? customWritingPrompt(b.custom) : b.prompt && b.prompt.text ? { ...b.prompt, id: b.prompt.id || `AI-${Date.now()}` } : b.promptId ? (task === 1 ? task1Prompt(b.promptId) : task2Prompt(b.promptId)) : null;
       if (!prompt) prompt = pickPrompt(uid, task, p.test_type);
-      ref = { tasks: [{ task, prompt }], promptId: prompt.id, task, micro: !!b.micro };
-    } else ref = speakingContent(uid, ['1', '2', '3', 'full'].includes(String(b.part)) ? String(b.part) : '1');
+      ref = { tasks: [{ task, prompt }], promptId: prompt.id, task, micro: !!b.micro, custom: !!b.custom };
+    } else {
+      const part = ['1', '2', '3', 'full'].includes(String(b.part)) ? String(b.part) : '1';
+      ref = b.custom ? customSpeakingContent(b.custom, part) : speakingContent(uid, part);
+    }
     const minutes = skill === 'reading' ? (b.short ? 10 : 20) : skill === 'writing' ? (ref.micro ? 15 : ref.task === 1 ? 20 : 40) : skill === 'listening' ? 12 : 15;
     const id = run('INSERT INTO attempts (user_id,task_id,kind,skill,content_ref,mode,state) VALUES (?,?,?,?,?,?,?)', uid, b.taskId || null, kind, skill, JSON.stringify(ref), mode, JSON.stringify({ remaining: b.timed || mode === 'exam' ? minutes * 60 : null })).lastInsertRowid;
     return launchPayload(get('SELECT * FROM attempts WHERE id=?', id));

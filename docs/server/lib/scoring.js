@@ -1,3 +1,4 @@
+import { findSpellingIssues } from './spelling.js';
 // IELTS-style scoring. Everything here is an ESTIMATE, never an official result.
 // Raw-score conversion tables follow widely published IELTS guidance (approximate; the
 // official tables vary slightly between test versions).
@@ -51,8 +52,39 @@ const UNCOUNTABLE_PL = new Set(['informations', 'advices', 'equipments', 'furnit
 export function tokenize(text) { return (text.toLowerCase().match(/[a-z']+/g) || []); }
 export function sentences(text) { return text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Za-z"“(])/).map(s => s.trim()).filter(Boolean); }
 
+
+function writingMechanics(text) {
+  const issues = [];
+  const add = (index, original, suggestion, explanation) => {
+    if (issues.length < 35) issues.push({ category: 'punctuation', index, original, suggestion, explanation });
+  };
+  for (const m of text.matchAll(/(?:^|\n\s*\n|[!?][”"')\]]*\s+|(?<!\b(?:Mr|Ms|Dr|Jr|Sr|St|vs|e\.g|i\.e))\.(?<!\b[A-Z]\.)[”"')\]]*\s+)[“"'(\[]?([a-z][\p{L}'’]*)/gu)) {
+    const word = m[1];
+    const index = m.index + m[0].lastIndexOf(word);
+    add(index, word, word[0].toUpperCase() + word.slice(1), 'Start a sentence or paragraph with a capital letter.');
+  }
+  for (const m of text.matchAll(/[^\n]+(?:\n(?!\s*\n)[^\n]+)*/g)) {
+    const line = m[0].trimEnd();
+    if (/^(?:dear\b|(?:yours|sincerely|regards|best wishes)\b)/i.test(line.trim()) && !line.includes('\n')) continue;
+    if ((line.match(/[\p{L}\p{N}]+/gu)?.length || 0) < 5 || /[.!?:;][”"')\]]*$/.test(line)) continue;
+    const tail = line.match(/([\p{L}\p{N}'’]+)([”"')\]]*)$/u);
+    if (tail) add(m.index + tail.index, tail[0], tail[1] + '.' + tail[2], 'Check the end of this paragraph for a missing full stop.');
+  }
+  for (const m of text.matchAll(/[^\S\n]+([,.;!?])/g)) {
+    add(m.index, m[0], m[1], 'Remove the extra space before punctuation.');
+  }
+  for (const m of text.matchAll(/([,;!?])([A-Za-z])/g)) {
+    add(m.index, m[0], m[1] + ' ' + m[2], 'Leave a space after punctuation.');
+  }
+  for (const m of text.matchAll(/\b(dont|doesnt|didnt|shouldnt|wouldnt|couldnt|havent|hasnt|isnt|arent|wasnt|werent)\b/gi)) {
+    const word = m[0];
+    add(m.index, word, word.slice(0, -1) + "'" + word.slice(-1), 'Add the missing apostrophe in this contraction.');
+  }
+  return issues;
+}
+
 // Rule-based error finder. Returns sentence-level corrections with explanations.
-export function findErrors(text, { academic = true } = {}) {
+export function findErrors(text, { academic = true, mechanics = false } = {}) {
   const errs = [];
   const add = (category, original, suggestion, explanation) => { if (errs.length < 60) errs.push({ category, original, suggestion, explanation }); };
   const words = text.match(/[A-Za-z']+/g) || [];
@@ -94,16 +126,21 @@ export function findErrors(text, { academic = true } = {}) {
     [/\b(a|one) (\w+ )?(people|children|students)\b/gi, (m) => [m[0].replace(/^(a|one) /i, ''), 'Plural nouns do not take "a/one".']],
   ];
   for (const [re, fn] of sva) for (const m of text.matchAll(re)) { const [s, e] = fn(m); add('grammar', m[0], s, e); }
+  if (mechanics) {
+    const fixes = writingMechanics(text).filter(error => !(error.original === 'i' && error.suggestion === 'I'));
+    const known = new Set([...errs, ...fixes.filter(error => /apostrophe/.test(error.explanation))].map(error => error.original.toLowerCase()));
+    errs.push(...fixes, ...findSpellingIssues(text, known));
+  }
   // sentence-level
   const sents = sentences(text);
   for (const s of sents) {
-    if (/^[a-z]/.test(s)) add('punctuation', s.slice(0, 40), s[0].toUpperCase() + s.slice(1, 40), 'Start every sentence with a capital letter.');
+    if (!mechanics && /^[a-z]/.test(s)) add('punctuation', s.slice(0, 40), s[0].toUpperCase() + s.slice(1, 40), 'Start every sentence with a capital letter.');
     const wc = (s.match(/[A-Za-z']+/g) || []).length;
     const commas = (s.match(/[,;:]/g) || []).length;
     if (wc > 45 && commas < 2) add('sentence-structure', s.slice(0, 60) + '…', 'Split into two or three sentences', 'This sentence is very long with little punctuation, which makes it hard to follow (possible run-on).');
     if (/^(because|which|although)\b[^,]*\.$/i.test(s) && wc < 12) add('sentence-structure', s, 'Join this to the previous sentence', 'This looks like a sentence fragment: a dependent clause cannot stand alone.');
   }
-  for (const m of text.matchAll(/\s+([,.;:!?])/g)) { add('punctuation', m[0], m[1], 'No space before punctuation.'); break; }
+  if (!mechanics) for (const m of text.matchAll(/\s+([,.;:!?])/g)) { add('punctuation', m[0], m[1], 'No space before punctuation.'); break; }
   if (academic) {
     for (const f of INFORMAL) { const re = new RegExp(`\\b${f}\\b`, 'i'); const m = text.match(re); if (m && f !== 'a lot of') add('vocabulary', m[0], 'more formal alternative', `"${m[0]}" is informal for an academic task.`); }
     const contr = text.match(/\b(can't|won't|don't|doesn't|isn't|aren't|it's|I'm|they're|we're|didn't|shouldn't|wouldn't)\b/i);
@@ -158,7 +195,7 @@ export function analyzeWriting(text, { task = 2, testType = 'academic', prompt =
   const lens = sents.map(s => (s.match(/[A-Za-z']+/g) || []).length);
   const avgLen = lens.reduce((a, c) => a + c, 0) / Math.max(1, lens.length);
   const lenSd = Math.sqrt(lens.reduce((a, c) => a + (c - avgLen) ** 2, 0) / Math.max(1, lens.length));
-  const errors = findErrors(text, { academic });
+  const errors = findErrors(text, { academic, mechanics: true });
   const grammarErrors = errors.filter(e => e.category === 'grammar' || e.category === 'sentence-structure').length;
   const spellErrors = errors.filter(e => e.category === 'spelling').length;
   const errRate = (grammarErrors + spellErrors * 0.6) / Math.max(1, wc / 100);
@@ -256,8 +293,15 @@ export function analyzeWriting(text, { task = 2, testType = 'academic', prompt =
 // Apply rule fixes to produce a corrected version (used when no AI is available).
 export function applyCorrections(text, errors) {
   let out = text;
+  const positioned = errors.filter(error => Number.isInteger(error.index)).sort((a, b) => b.index - a.index);
+  let right = text.length;
+  for (const error of positioned) {
+    if (error.index + error.original.length > right) continue;
+    out = out.slice(0, error.index) + error.suggestion + out.slice(error.index + error.original.length);
+    right = error.index;
+  }
   for (const e of errors) {
-    if (!e.suggestion || /alternative|Split|Join|full form/.test(e.suggestion) || e.original.endsWith('…')) continue;
+    if (e.reviewOnly || Number.isInteger(e.index) || !e.suggestion || /alternative|Split|Join|full form/.test(e.suggestion) || e.original.endsWith('…')) continue;
     if (e.original === 'i') { out = out.replace(/(^|[^A-Za-z'])i(?=[^A-Za-z']|$)/g, '$1I'); continue; }
     out = out.split(e.original).join(e.suggestion);
   }

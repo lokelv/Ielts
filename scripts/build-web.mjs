@@ -36,7 +36,7 @@ copy(p('web/local-server.js'), path.join(out, 'web/local-server.js'));
 copyDir(p('web/vendor'), path.join(out, 'web/vendor'));
 
 // 4. index.html: security policy for a static host, the SQLite engine, and the web entry point
-const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://api.dictionaryapi.dev http://localhost:11434 http://127.0.0.1:11434; worker-src 'self'; base-uri 'self'; form-action 'self'";
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://api.dictionaryapi.dev http://localhost:11434 http://127.0.0.1:11434; worker-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'self'; form-action 'self'";
 let index = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
 const entry = '<script type="module" src="js/app.js"></script>';
 if (!index.includes(entry)) throw new Error('index.html entry script not found');

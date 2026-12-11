@@ -170,3 +170,21 @@ test('mistakes notebook, vocab SRS and data deletion', async () => {
 });
 
 test.after(() => { db.close(); try { fs.unlinkSync(process.env.DB_FILE); } catch { } });
+
+test('General Training Reading opens, resumes with saved answers and submits', async () => {
+  await newUser('general-reading@test.com', { testType: 'general' });
+  const { id } = await call('POST /api/assessments', { body: { kind: 'diagnostic', variant: 'quick' } });
+  const params = { id, section: 'reading' };
+  const started = await call('POST /api/assessments/:id/sections/:section/start', { params });
+  assert.equal(started.sets[0].id, 'GTA1');
+  const attempt = { id: started.attempt.id };
+  const answers = { GTA1: { 1: 'B' } };
+  await call('PUT /api/attempts/:id', { params: attempt, body: { state: { answers }, elapsed: 10 } });
+  const resumed = await call('POST /api/assessments/:id/sections/:section/start', { params });
+  assert.equal(resumed.attempt.id, attempt.id);
+  assert.deepEqual(resumed.attempt.state.answers, answers);
+  await call('POST /api/attempts/:id/submit', { params: attempt, body: { answers, elapsed: 20 } });
+  assert.equal(get('SELECT status FROM attempts WHERE id=?', attempt.id).status, 'submitted');
+  const { findSet } = await import('../server/lib/content.js');
+  for (const id of ['GTA1', 'GTA2', 'GTB1', 'GTB2']) assert.equal(findSet(id)?.id, id);
+});

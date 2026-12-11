@@ -9,7 +9,7 @@ export { LISTENING, READING, FORMS, TASK1_ACADEMIC, TASK1_GENERAL, TASK2, MODEL_
 
 export function findSet(id, userId) {
   if (!id) return null;
-  if (String(id).startsWith('G')) {
+  if (/^G\d+$/.test(String(id))) {
     const r = get('SELECT data, user_id FROM generated_content WHERE id=?', Number(String(id).slice(1)));
     if (!r || (userId && r.user_id !== userId)) return null;
     return { ...J(r.data), id };

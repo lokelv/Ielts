@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { $, html, setHTML } from '../ui.js';
+import { $, html, icon, setHTML } from '../ui.js';
 import { Recorder, micSupported, speak, stopSpeaking, sttSupported, ttsSupported } from '../speech.js';
 
 const sounds = {
@@ -49,7 +49,7 @@ export function pronunciation(el, initialWord = '') {
       <input class="input" name="word" aria-label="Word or phrase" placeholder="Enter a word or phrase" maxlength="60" required style="max-width:320px" value="${initialWord}">
       <button class="btn secondary">Look up</button>
     </form>
-    <p class="small muted">Look up a word, listen to it, then record yourself saying it.</p>
+
     <div id="pron-card"></div>`);
   const form = $('#pron-lookup', el);
   const card = $('#pron-card', el);
@@ -62,28 +62,57 @@ export function pronunciation(el, initialWord = '') {
   function show(entry) {
     const ipa = entry.phonetics?.find(p => p.text)?.text || '';
     const tips = Object.entries(sounds).filter(([symbol]) => ipa.includes(symbol)).map(([, tip]) => tip);
-    setHTML(card, html`<section class="card stack" style="max-width:720px">
-      <div><h2>${target}</h2>
-      ${ipa ? html`<p class="muted">${ipa}</p>` : ''}
-      ${entry.definition ? html`<p>${entry.definition}</p>` : ''}
-      ${entry.example ? html`<p class="muted">“${entry.example}”</p>` : ''}
+
+    setHTML(card, html`<section class="pron-studio" aria-label="Pronunciation practice">
+      <div class="pron-coach">
+        <span class="pron-coach-icon">${icon('speaking')}</span>
+        <div><strong>Pronunciation coach</strong>
+          <p id="pron-status" data-state="ready" role="status">Listen to the coach, then record yourself saying the word or phrase.</p></div>
       </div>
-      ${ipa.includes('ˈ') || tips.length ? html`<div><h3>Sounds to practise</h3>
-        <ul>${ipa.includes('ˈ') ? html`<li>Give the syllable after ˈ the strongest beat.</li>` : ''}${tips.map(tip => html`<li>${tip}</li>`)}</ul></div>` : ''}
-      <div class="row">
-        <label>Accent <select class="input" id="pron-accent" style="width:auto"><option value="en-GB">British English</option><option value="en-US">American English</option><option value="en-AU">Australian English</option></select></label>
-        ${ttsSupported() ? html`<button class="btn secondary" data-listen="1">Listen</button><button class="btn secondary" data-listen="0.72">Listen slowly</button>` : ''}
-        <button class="btn" id="pron-record" ${micSupported() ? '' : 'disabled'}>Record</button>
+      <div class="pron-target">
+        <h2>${target}</h2>
+        ${ipa ? html`<span class="pron-ipa" aria-label="Dictionary pronunciation">${ipa}</span>` : ''}
+        <div id="pron-feedback" aria-live="polite"></div>
+        ${entry.definition || ipa || tips.length ? html`<details class="pron-details">
+          <summary>Word details and sound tips</summary>
+          ${entry.definition ? html`<p>${entry.definition}</p>` : ''}
+          ${entry.example ? html`<p>“${entry.example}”</p>` : ''}
+          ${ipa.includes('ˈ') || tips.length ? html`<ul>${ipa.includes('ˈ') ? html`<li>Give the syllable after ˈ the strongest beat.</li>` : ''}${tips.map(tip => html`<li>${tip}</li>`)}</ul>` : ''}
+        </details>` : ''}
       </div>
-      <p class="small muted">${!micSupported() ? 'Open the HTTPS site in a browser with microphone access.' : !sttSupported() ? 'You can record and replay here. This browser has no speech recognition.' : 'Speech recognition may use your browser’s online speech service. Replay is kept in this tab.'}</p>
-      <div id="pron-feedback" aria-live="polite"></div>
+      <div class="pron-controls">
+        <div class="pron-playback">
+          ${ttsSupported() ? html`<button class="btn secondary" data-listen="1">${icon('volume')} Coach</button><button class="btn secondary" data-listen="0.72">Slow</button>` : ''}
+          <button class="btn secondary" id="pron-replay" aria-label="Play your recording" disabled>${icon('play')} You</button>
+        </div>
+        <audio id="pron-audio" preload="none"></audio>
+        <button class="pron-record" id="pron-record" aria-pressed="false" aria-labelledby="pron-record-label" ${micSupported() ? '' : 'disabled'}>${icon('speaking')}</button>
+        <div id="pron-record-label">Record</div>
+        <label class="pron-accent">Accent <select class="input" id="pron-accent"><option value="en-GB">British English</option><option value="en-US">American English</option><option value="en-AU">Australian English</option></select></label>
+        <p class="small muted">${!micSupported() ? 'Open the HTTPS site in a browser with microphone access.' : !sttSupported() ? 'You can record and replay here. This browser has no speech recognition.' : 'Your browser may use an online speech service. Replay is kept in this tab.'}</p>
+      </div>
     </section>`);
     const record = $('#pron-record', card);
     const accent = $('#pron-accent', card);
     const feedback = $('#pron-feedback', card);
     const players = [...card.querySelectorAll('[data-listen]')];
+    const replay = $('#pron-replay', card);
+    const audio = $('#pron-audio', card);
+    const status = $('#pron-status', card);
+    const label = $('#pron-record-label', card);
+    const setStatus = (text, state = 'ready') => {
+      status.textContent = text;
+      status.dataset.state = state;
+    };
+    replay.onclick = () => {
+      stopSpeaking();
+      audio.currentTime = 0;
+      audio.play().catch(() => setStatus('Your recording could not play.', 'retry'));
+    };
+
 
     for (const button of players) button.onclick = () => {
+      audio.pause();
       stopSpeaking();
       speak(target, { accent: accent.value, rate: Number(button.dataset.listen) }).catch(() => {
         feedback.textContent = 'The example voice could not play. Try another accent or browser.';
@@ -92,7 +121,7 @@ export function pronunciation(el, initialWord = '') {
 
     function restoreControls() {
       record.disabled = false;
-      record.textContent = 'Record again';
+      label.textContent = 'Record again';
       form.querySelector('button').disabled = false;
       accent.disabled = false;
       players.forEach(button => { button.disabled = false; });
@@ -103,7 +132,9 @@ export function pronunciation(el, initialWord = '') {
       active.finishing = true;
       clearTimeout(active.timer);
       record.disabled = true;
-      record.textContent = 'Checking…';
+      label.textContent = 'Checking…';
+      record.setAttribute('aria-pressed', 'false');
+      setStatus('Checking what the browser heard…');
       try {
         const result = await active.recorder.stop();
         if (closed) {
@@ -113,14 +144,20 @@ export function pronunciation(el, initialWord = '') {
         audioUrl = result.audioUrl || '';
         const heard = result.transcript;
         const differences = heard ? compareWords(target, heard) : [];
+        if (audioUrl) {
+          audio.src = audioUrl;
+          replay.disabled = false;
+        }
+        if (!heard) setStatus(result.srError || 'Try again in a quiet room. Say the word or phrase clearly.', 'retry');
+        else if (differences.length) setStatus('Try again. Listen to the coach and practise the words listed below.', 'retry');
+        else setStatus('The browser recognized your words. Compare your recording with the coach for stress and rhythm.', 'match');
         setHTML(feedback, html`
-          ${heard ? html`<p><strong>Target</strong> ${target}<br><strong>Browser heard</strong> ${heard}</p>
-            ${differences.length ? html`<ul>${differences.map(d => html`<li>${d.expected && d.heard ? html`Try <strong>${d.expected}</strong> again. The browser heard <strong>${d.heard}</strong>.` : d.expected ? html`The browser missed <strong>${d.expected}</strong>. Practise it on its own first.` : html`The browser picked up an extra word, <strong>${d.heard}</strong>.`}</li>`)}</ul>` : html`<p>The browser recognized the target. Compare your recording with the example for stress and rhythm.</p>`}
+          ${heard ? html`<p><strong>Browser heard</strong> ${heard}</p>
+            ${differences.length ? html`<ul>${differences.map(d => html`<li>${d.expected && d.heard ? html`Try <strong>${d.expected}</strong> again. The browser heard <strong>${d.heard}</strong>.` : d.expected ? html`The browser missed <strong>${d.expected}</strong>. Practise it on its own first.` : html`The browser picked up an extra word, <strong>${d.heard}</strong>.`}</li>`)}</ul>` : ''}
             <p class="small muted">This comparison uses recognized words. Use the sound tips and playback to check individual sounds.</p>`
-          : html`<p>${result.srError || 'The browser didn’t recognize any words. Try speaking clearly in a quiet room.'}</p>`}
-          ${audioUrl ? html`<audio controls src="${audioUrl}" aria-label="Your pronunciation recording" style="max-width:100%"></audio>` : ''}`);
+          : ''}`);
       } catch (error) {
-        feedback.textContent = error.message;
+        setStatus(error.message, 'retry');
       } finally {
         attempt = null;
         if (!closed) restoreControls();
@@ -130,27 +167,32 @@ export function pronunciation(el, initialWord = '') {
     record.onclick = async () => {
       if (attempt) return finish(attempt);
       stopSpeaking();
+      audio.pause();
+      audio.removeAttribute('src');
+      replay.disabled = true;
       clearAudio();
+      feedback.innerHTML = '';
       const active = { recorder: new Recorder({ lang: accent.value, continuous: false }), finishing: false };
       attempt = active;
       record.disabled = true;
       form.querySelector('button').disabled = true;
       accent.disabled = true;
       players.forEach(button => { button.disabled = true; });
-      feedback.textContent = 'Waiting for microphone access…';
+      setStatus('Waiting for microphone access…');
       try {
         await active.recorder.start();
       } catch (error) {
         attempt = null;
         if (!closed) {
-          feedback.textContent = error.message;
+          setStatus(error.message, 'retry');
           restoreControls();
         }
         return;
       }
       if (closed) return finish(active);
-      feedback.textContent = 'Recording. Say the word or phrase, then select Stop and check.';
-      record.textContent = 'Stop and check';
+      setStatus('Listening. Say the word or phrase, then press the microphone again.', 'recording');
+      label.textContent = 'Stop and check';
+      record.setAttribute('aria-pressed', 'true');
       record.disabled = false;
       active.timer = setTimeout(() => finish(active), 12000);
     };

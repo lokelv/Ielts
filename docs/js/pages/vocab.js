@@ -3,6 +3,127 @@ import { html, setHTML, $, fresh, icon, toast, loading, errorBox, modal, debounc
 import { speak, ttsSupported } from '../speech.js';
 import { navigate } from '../app.js';
 
+function flashcard(c) {
+  return html`<div class="flash"><div class="flash-inner" tabindex="0" role="button" aria-label="Flip card"><div class="flash-face"><div class="word">${c.word}</div><div class="muted">${c.pos || ''}</div><p class="small faint mt">Try to recall the meaning, then tap to check.</p></div>
+          <div class="flash-face flash-back"><div class="row between"><strong style="font-size:1.3rem">${c.word}</strong>${ttsSupported() ? html`<button class="icon-btn" data-say="${c.word}" aria-label="Pronounce">${icon('volume')}</button>` : ''}</div>
+            <p><em>${c.pos || ''}</em> — ${c.definition || ''}</p>${c.example ? html`<p class="small">“${c.example}”</p>` : ''}
+            ${c.synonyms?.length ? html`<p class="small"><strong>Synonyms:</strong> ${c.synonyms.join(', ')}</p>` : ''}${c.antonyms?.length ? html`<p class="small"><strong>Opposites:</strong> ${c.antonyms.join(', ')}</p>` : ''}${c.collocations?.length ? html`<p class="small"><strong>Collocations:</strong> ${c.collocations.join(', ')}</p>` : ''}${c.topic ? html`<span class="chip">${c.topic}</span>` : ''}</div></div></div>`;
+}
+
+function wireFlashcard(root, reveal) {
+  const flash = $('.flash', root);
+  function flip() {
+    if (reveal) {
+      flash.classList.add('flipped');
+      reveal();
+    } else flash.classList.toggle('flipped');
+  }
+  flash.addEventListener('click', e => {
+    const audio = e.target.closest('[data-say]');
+    if (audio) speak(audio.dataset.say, { accent: 'en-GB' }).catch(() => {});
+    else flip();
+  });
+  flash.querySelector('.flash-inner').addEventListener('keydown', e => {
+    if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
+    e.preventDefault();
+    flip();
+  });
+}
+
+async function myWords(el) {
+  setHTML(el, html`
+    <form id="word-lookup" class="row mb">
+      <input class="input" id="lookup-word" aria-label="Word or phrase" placeholder="Enter a word or phrase" maxlength="60" required style="max-width:320px">
+      <button class="btn secondary">Look up</button>
+    </form>
+    <div id="lookup-result" aria-live="polite"></div>
+    <h2>Saved words</h2>
+    <div id="saved-words"></div>`);
+  const list = $('#saved-words', el);
+  const input = $('#lookup-word', el);
+  const result = $('#lookup-result', el);
+  async function loadSaved() {
+    const words = await get('/vocab/browse?saved=1');
+    words.sort((a, b) => b.card.id - a.card.id);
+    setHTML(list, words.length ? html`<div class="stack">${words.map((word, i) => html`
+      <div class="row">
+        <button class="btn secondary" data-open="${i}">${word.word}</button>
+        <button class="btn ghost sm" data-remove="${i}" aria-label="Remove ${word.word}">Remove</button>
+      </div>`)}</div>` : html`<p class="muted">Look up a word and add it to start your list.</p>`);
+    list.onclick = async e => {
+      const open = e.target.closest('[data-open]');
+      if (open) {
+        const word = words[+open.dataset.open];
+        const dialog = modal(html`<button class="btn ghost sm mb" data-close>Close</button>${flashcard(word)}`, { wide: true });
+        dialog.el.setAttribute('aria-label', word.word + ' flashcard');
+        wireFlashcard(dialog.el);
+        return;
+      }
+      const remove = e.target.closest('[data-remove]');
+      if (!remove || remove.disabled) return;
+      remove.disabled = true;
+      try {
+        await post('/vocab/unsave', { word: words[+remove.dataset.remove].word });
+        await loadSaved();
+      } catch (error) {
+        toast(error.message, 'bad');
+        remove.disabled = false;
+      }
+    };
+  }
+
+  $('#word-lookup', el).addEventListener('submit', async e => {
+    e.preventDefault();
+    const word = input.value.trim();
+    const button = e.currentTarget.querySelector('button');
+    if (!word || button.disabled) return;
+    button.disabled = true;
+    input.readOnly = true;
+    setHTML(result, html`<p class="muted">Looking up ${word}…</p>`);
+    let entry;
+    try {
+      entry = await post('/vocab/lookup', { word, dictionary: true });
+    } catch (error) {
+      entry = { note: error.message };
+    } finally {
+      button.disabled = false;
+      input.readOnly = false;
+    }
+    setHTML(result, html`
+      <form class="card mb" id="save-word">
+        <h3>${word}</h3>
+        <p class="small muted">${entry.note || { bank: 'Built-in word bank', dictionary: 'Free Dictionary API', ai: 'Local AI definition' }[entry.source] || 'Enter your own definition.'}</p>
+        <label class="field"><span>Definition</span><textarea class="input" name="definition" maxlength="300" required ${entry.source === 'bank' ? 'readonly' : ''}>${entry.definition || ''}</textarea></label>
+        <label class="field"><span>Example sentence</span><input class="input" name="example" maxlength="300" value="${entry.example || ''}" ${entry.source === 'bank' ? 'readonly' : ''}></label>
+        <button class="btn">Add to My words</button>
+      </form>`);
+    $('#save-word', result).addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const fields = new FormData(form);
+      const definition = fields.get('definition').trim();
+      if (!definition) return toast('Enter a definition before adding the word.', 'bad');
+      const save = form.querySelector('button');
+      save.disabled = true;
+      try {
+        await post('/vocab/save', { ...entry, word, definition, example: fields.get('example').trim() });
+        await loadSaved();
+        if (input.value.trim() === word) input.value = '';
+        if (result.contains(form)) {
+          result.innerHTML = '';
+          input.focus();
+        }
+        toast('Added to My words', 'ok');
+      } catch (error) {
+        toast(error.message, 'bad');
+        save.disabled = false;
+      }
+    });
+  });
+  input.addEventListener('input', () => { result.innerHTML = ''; });
+  await loadSaved();
+}
+
 export async function render(root, { query }) {
   root = fresh(root);
   let tab = query.tab || 'review';
@@ -12,7 +133,7 @@ export async function render(root, { query }) {
     loading(root);
     setHTML(root, html`<h1>Vocabulary</h1><div class="tabs">${[['review', 'Daily review'], ['browse', 'Word bank'], ['saved', 'My words'], ['quiz', 'Quiz']].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div><div id="vb"></div>`);
     const vb = $('#vb', root);
-    try { if (tab === 'review') await review(vb); else if (tab === 'quiz') await quiz(vb); else await browse(vb, tab === 'saved'); } catch (e) { errorBox(vb, e, draw); }
+    try { if (tab === 'review') await review(vb); else if (tab === 'quiz') await quiz(vb); else if (tab === 'saved') await myWords(vb); else await browse(vb, false); } catch (e) { errorBox(vb, e, draw); }
   }
   root.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; draw(); } });
 
@@ -28,18 +149,12 @@ export async function render(root, { query }) {
       if (i >= d.cards.length) return done();
       const c = d.cards[i]; cardStart = Date.now();
       setHTML(el, html`${header}<div class="small muted mb" style="text-align:center">Card ${i + 1} of ${d.cards.length}${c.reps === 0 ? ' · new word' : ''}</div>
-        <div class="flash" id="fc"><div class="flash-inner" tabindex="0" role="button" aria-label="Flip card"><div class="flash-face"><div class="word">${c.word}</div><div class="muted">${c.pos || ''}</div><p class="small faint mt">Try to recall the meaning, then tap to check.</p></div>
-          <div class="flash-face flash-back"><div class="row between"><strong style="font-size:1.3rem">${c.word}</strong>${ttsSupported() ? html`<button class="icon-btn" data-say="${c.word}" aria-label="Pronounce">${icon('volume')}</button>` : ''}</div>
-            <p><em>${c.pos || ''}</em> — ${c.definition || ''}</p>${c.example ? html`<p class="small">“${c.example}”</p>` : ''}
-            ${c.synonyms?.length ? html`<p class="small"><strong>Synonyms:</strong> ${c.synonyms.join(', ')}</p>` : ''}${c.antonyms?.length ? html`<p class="small"><strong>Opposites:</strong> ${c.antonyms.join(', ')}</p>` : ''}${c.collocations?.length ? html`<p class="small"><strong>Collocations:</strong> ${c.collocations.join(', ')}</p>` : ''}${c.topic ? html`<span class="chip">${c.topic}</span>` : ''}</div></div></div>
+        ${flashcard(c)}
         <div class="rate" id="rate" hidden>${[[0, 'Forgot', 'bad'], [1, 'Hard', 'warn'], [2, 'Good', ''], [3, 'Easy', 'ok']].map(([v, l]) => html`<button class="btn ${v < 2 ? 'secondary' : ''}" data-rate="${v}">${l}</button>`)}</div>
         <p class="tiny muted mt" style="text-align:center">Spaced repetition: words you know well appear less often; difficult words return sooner.</p>`);
-      const fc = $('#fc', el); const flip = () => { fc.classList.add('flipped'); $('#rate', el).hidden = false; };
-      fc.addEventListener('click', e => { if (!e.target.closest('[data-say]')) flip(); });
-      fc.querySelector('.flash-inner').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+      wireFlashcard(el, () => { $('#rate', el).hidden = false; });
     };
     el.addEventListener('click', async e => {
-      const s = e.target.closest('[data-say]'); if (s) { speak(s.dataset.say, { accent: 'en-GB' }).catch(() => { }); return; }
       const r = e.target.closest('[data-rate]'); if (!r) return;
       const rating = +r.dataset.rate; if (rating >= 2) good++;
       try { await post('/vocab/review', { id: d.cards[i].id, rating, elapsed: Math.round((Date.now() - cardStart) / 1000) }); } catch (er) { toast(er.message, 'bad'); }

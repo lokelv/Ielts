@@ -620,15 +620,49 @@ export const routes = {
   'GET /api/vocab/topics': async () => [...new Set(VOCAB.map(v => v.topic))],
   'POST /api/vocab/save': async (c) => {
     const uid = c.user.id; const word = String(c.body.word || '').trim().slice(0, 60); if (!word) throw err(400, 'Word required');
-    const known = VOCAB_INDEX[word.toLowerCase()];
-    const data = known ? null : JSON.stringify({ definition: String(c.body.definition || '').slice(0, 300), example: String(c.body.example || '').slice(0, 300), topic: 'My words', pos: c.body.pos || '', level: 'both', synonyms: [], antonyms: [], collocations: [] });
-    run('INSERT INTO vocab_cards (user_id,word,data,due,saved,source) VALUES (?,?,?,?,1,?) ON CONFLICT(user_id,word) DO UPDATE SET saved=1', uid, known ? known.word : word, data, todayOf(uid), c.body.source || 'saved');
+    const key = word.toLowerCase();
+    const known = Object.hasOwn(VOCAB_INDEX, key) ? VOCAB_INDEX[key] : null;
+    const existing = get('SELECT word FROM vocab_cards WHERE user_id=? AND lower(word)=?', uid, key);
+    const trim = value => String(value ?? '').trim().slice(0, 300);
+    const terms = values => Array.isArray(values) ? values.filter(v => typeof v === 'string').slice(0, 10).map(trim).filter(Boolean) : [];
+    const definition = trim(c.body.definition);
+    const data = known ? null : JSON.stringify({
+      definition, example: trim(c.body.example), topic: 'My words', pos: trim(c.body.pos), level: 'both',
+      synonyms: terms(c.body.synonyms), antonyms: terms(c.body.antonyms), collocations: terms(c.body.collocations)
+    });
+    run(`INSERT INTO vocab_cards (user_id,word,data,due,saved,source) VALUES (?,?,?,?,1,?)
+      ON CONFLICT(user_id,word) DO UPDATE SET saved=1,
+      data=CASE WHEN ? THEN excluded.data ELSE vocab_cards.data END`,
+      uid, existing?.word ?? known?.word ?? key, data, todayOf(uid), c.body.source || 'saved', Number(!known && !!definition));
     return { ok: true };
   },
   'POST /api/vocab/unsave': async (c) => { run('UPDATE vocab_cards SET saved=0 WHERE user_id=? AND word=?', c.user.id, String(c.body.word || '')); return { ok: true }; },
   'POST /api/vocab/lookup': async (c) => {
     const w = String(c.body.word || '').trim().toLowerCase().slice(0, 60);
-    if (VOCAB_INDEX[w]) return { ...VOCAB_INDEX[w], source: 'bank' };
+    if (!w) throw err(400, 'Word required');
+    if (Object.hasOwn(VOCAB_INDEX, w)) return { ...VOCAB_INDEX[w], source: 'bank' };
+    if (c.body.dictionary === true) {
+      const saved = get('SELECT data FROM vocab_cards WHERE user_id=? AND lower(word)=?', c.user.id, w);
+      const entry = J(saved?.data, {});
+      if (entry.definition) return { ...entry, word: w, source: 'saved' };
+      try {
+        const response = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(w), {
+          signal: AbortSignal.timeout(5000), credentials: 'omit', referrerPolicy: 'no-referrer'
+        });
+        if (response.ok) {
+          const entries = await response.json();
+          for (const entry of entries) {
+            const meaning = entry.meanings?.find(m => m.definitions?.some(d => d.definition));
+            const sense = meaning?.definitions.find(d => d.definition);
+            if (sense) return {
+              word: w, source: 'dictionary', pos: meaning.partOfSpeech, definition: sense.definition,
+              example: sense.example, synonyms: [...new Set([...(sense.synonyms || []), ...(meaning.synonyms || [])])],
+              antonyms: [...new Set([...(sense.antonyms || []), ...(meaning.antonyms || [])])]
+            };
+          }
+        }
+      } catch { /* Local AI or manual entry is still available. */ }
+    }
     const st = await ai.status();
     if (!st.available) return { word: w, source: 'none', definition: '', note: 'Not in the built-in word bank. Add your own definition, or start Ollama for AI definitions.' };
     try { const o = await ai.completeJSON({ system: 'You are a learner dictionary for IELTS students. Return JSON {"word":"","pos":"","definition":"simple definition","example":"natural example sentence","synonyms":[""],"collocations":[""]}', messages: [{ role: 'user', content: w }], timeoutMs: 60000, temperature: 0.2 }, o => o.definition); return { ...o, source: 'ai' }; }

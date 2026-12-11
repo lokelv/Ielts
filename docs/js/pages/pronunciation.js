@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { wordSuggestions } from './word-suggestions.js';
 import { $, html, icon, modal, setHTML } from '../ui.js';
 import { Recorder, loadVoices, pickVoice, micSupported, speak, stopSpeaking, sttSupported, ttsSupported } from '../speech.js';
 
@@ -598,6 +599,7 @@ export function pronunciation(el, initialWord = '') {
     target = value;
     show(entry);
   };
+  wordSuggestions(form.elements.word, () => form.requestSubmit());
   if (initialWord) form.requestSubmit();
   return () => {
     closed = true;

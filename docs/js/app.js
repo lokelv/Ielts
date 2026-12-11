@@ -60,7 +60,7 @@ function shell(page) {
   }
   const base = location.hash.split('?')[0] || '#/';
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === base || (a.dataset.nav !== '#/' && base.startsWith(a.dataset.nav))));
-  $('#page-title').textContent = TITLES[page] || '';
+  $('#page-title').textContent = TITLES[page] || NAV.find(item => item[0] === base)?.[1] || 'IELTS Coach';
   const pill = $('#ai-pill');
   pill.textContent = state.ai?.available ? `AI: ${state.ai.model}` : 'AI offline';
   pill.className = `ai-pill ${state.ai?.available ? 'on' : ''}`; pill.title = state.ai?.detail || '';

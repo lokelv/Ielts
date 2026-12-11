@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { html, setHTML, $, fresh, icon, toast, loading, errorBox, modal, debounce, cap } from '../ui.js';
 import { speak, ttsSupported } from '../speech.js';
-import { navigate } from '../app.js';
+import { wordSuggestions } from './word-suggestions.js';
 import { pronunciation } from './pronunciation.js';
 
 function flashcard(c) {
@@ -122,6 +122,7 @@ async function myWords(el) {
     });
   });
   input.addEventListener('input', () => { result.innerHTML = ''; });
+  wordSuggestions(input, () => $('#word-lookup', el).requestSubmit());
   await loadSaved();
 }
 
@@ -135,13 +136,13 @@ export async function render(root, { query }) {
     cleanupPronunciation?.();
     cleanupPronunciation = null;
     loading(root);
-    setHTML(root, html`<h1>Vocabulary</h1><div class="tabs">${[['review', 'Daily review'], ['browse', 'Word bank'], ['saved', 'My words'], ['pronunciation', 'Pronunciation'], ['quiz', 'Quiz']].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div><div id="vb"></div>`);
+    setHTML(root, html`<header class="vocabulary-heading"><h1>Vocabulary</h1><p>Find a word, hear it, and save it for review.</p></header><div class="tabs">${[['review', 'Daily review'], ['browse', 'Word bank'], ['saved', 'My words'], ['pronunciation', 'Pronunciation'], ['quiz', 'Quiz']].map(([k, l]) => html`<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`)}</div><div id="vb"></div>`);
     const vb = $('#vb', root);
     if (tab === 'pronunciation') {
       cleanupPronunciation = pronunciation(vb, query.word);
       return;
     }
-    try { if (tab === 'review') await review(vb); else if (tab === 'quiz') await quiz(vb); else if (tab === 'saved') await myWords(vb); else await browse(vb, false); } catch (e) { errorBox(vb, e, draw); }
+    try { if (tab === 'review') await review(vb); else if (tab === 'quiz') await quiz(vb); else if (tab === 'saved') await myWords(vb); else await browse(vb); } catch (e) { errorBox(vb, e, draw); }
   }
   root.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; draw(); } });
 
@@ -171,33 +172,148 @@ export async function render(root, { query }) {
     show();
   }
 
-  async function browse(el, saved) {
+
+  async function browse(el) {
     const topics = await get('/vocab/topics');
-    let q = '', topic = '', level = '';
-    el.innerHTML = '';
-    setHTML(el, html`<div class="row mb"><input class="input" id="q" placeholder="Search words or meanings" style="max-width:260px">
-      <select class="input" id="tp" style="width:auto"><option value="">All topics</option>${topics.map(t => html`<option>${t}</option>`)}</select>
-      <select class="input" id="lv" style="width:auto"><option value="">Academic + General</option><option value="academic">Academic</option><option value="general">General Training</option></select>
-      <button class="btn secondary sm" id="add">Add your own word</button></div><div id="list"></div><p class="tiny muted">Word bank written for this app. Definitions are simplified learner definitions.</p>`);
+    let revision = 0;
+    let lookupEntry;
+    setHTML(el, html`
+      <form class="row mb word-bank-tools" id="word-bank-search">
+        <input class="input" id="q" aria-label="Search words or meanings" placeholder="Search any English word" maxlength="60">
+        <button class="btn">Search</button>
+        <select class="input" id="tp" aria-label="Topic" style="width:auto"><option value="">All topics</option>${topics.map(t => html`<option>${t}</option>`)}</select>
+        <select class="input" id="lv" aria-label="Level" style="width:auto"><option value="">Academic + General</option><option value="academic">Academic</option><option value="general">General Training</option></select>
+        <button class="btn secondary sm" id="add" type="button">Add your own word</button>
+      </form>
+      <div id="word-dictionary" aria-live="polite"></div><div id="list"></div>`);
+    const input = $('#q', el);
+    const topic = $('#tp', el);
+    const level = $('#lv', el);
     const list = $('#list', el);
-    const load = async () => {
-      const items = await get(`/vocab/browse?q=${encodeURIComponent(q)}&topic=${encodeURIComponent(topic)}&level=${level}${saved ? '&saved=1' : ''}`);
-      setHTML(list, items.length ? html`<div class="grid g2">${items.slice(0, 120).map(v => html`<div class="card flat"><div class="row between"><strong>${v.word}</strong><span><span class="chip">${v.topic}</span> ${v.card?.saved ? html`<button class="btn ghost sm" data-unsave="${v.word}">★ Saved</button>` : html`<button class="btn ghost sm" data-save="${v.word}">☆ Save</button>`}</span></div><div class="small"><em>${v.pos}</em> — ${v.definition}</div>${v.example ? html`<div class="small muted">“${v.example}”</div>` : ''}${v.collocations?.length ? html`<div class="tiny faint">${v.collocations.join(' · ')}</div>` : ''}</div>`)}</div>` : html`<div class="empty small">${saved ? 'You haven\'t saved any words yet. Save words from the word bank, or select words in reading passages.' : 'No matching words.'}</div>`);
-    };
-    $('#q', el).addEventListener('input', debounce(e => { q = e.target.value; load(); }, 250));
-    $('#tp', el).addEventListener('change', e => { topic = e.target.value; load(); });
-    $('#lv', el).addEventListener('change', e => { level = e.target.value; load(); });
-    el.addEventListener('click', async e => {
-      const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.save) { await post('/vocab/save', { word: b.dataset.save }); toast('Saved — it will appear in your reviews', 'ok'); load(); }
-      if (b.dataset.unsave) { await post('/vocab/unsave', { word: b.dataset.unsave }); load(); }
-      if (b.id === 'add') {
-        const m = modal(html`<h3>Add a word</h3><label class="field"><span>Word or phrase</span><input class="input" id="w"></label><button class="btn secondary sm mb" id="lk">Look up</button><label class="field"><span>Definition</span><textarea class="input" id="def" style="min-height:70px"></textarea></label><label class="field"><span>Example sentence</span><input class="input" id="ex"></label><p class="tiny muted" id="src"></p><div class="row"><button class="btn" id="sv">Save</button><button class="btn ghost" data-close>Cancel</button></div>`);
-        m.el.querySelector('#lk').addEventListener('click', async ev => { ev.target.disabled = true; const r = await post('/vocab/lookup', { word: m.el.querySelector('#w').value }); m.el.querySelector('#def').value = r.definition || ''; m.el.querySelector('#ex').value = r.example || ''; m.el.querySelector('#src').textContent = r.source === 'bank' ? 'From the built-in word bank.' : r.source === 'ai' ? 'Definition from your local AI — check it.' : (r.note || 'Not found. Add your own definition.'); ev.target.disabled = false; });
-        m.el.querySelector('#sv').addEventListener('click', async () => { const w = m.el.querySelector('#w').value.trim(); if (!w) return; await post('/vocab/save', { word: w, definition: m.el.querySelector('#def').value, example: m.el.querySelector('#ex').value }); m.close(); toast('Word added', 'ok'); load(); });
+    const dictionary = $('#word-dictionary', el);
+
+    function wordCard(v) {
+      return html`<article class="card flat word-bank-card">
+        <div class="row between">
+          <div><h3>${v.word}</h3><span class="chip">${v.source === 'dictionary' ? 'Dictionary' : v.topic || 'My words'}</span></div>
+          <div class="row">
+            <a class="btn ghost sm" href="#/vocabulary?tab=pronunciation&word=${encodeURIComponent(v.word)}">Pronounce</a>
+            ${v.card?.saved ? html`<button class="btn secondary sm" data-unsave="${v.word}">★ Saved</button>`
+              : html`<button class="btn secondary sm" data-save="${v.word}">☆ Save</button>`}
+          </div>
+        </div>
+        <p>${v.pos ? html`<em>${v.pos}</em> · ` : ''}${v.definition || 'Definition unavailable.'}</p>
+        ${v.example ? html`<p class="small muted">“${v.example}”</p>` : ''}
+        ${v.collocations?.length ? html`<p class="small muted">${v.collocations.join(' · ')}</p>` : ''}
+      </article>`;
+    }
+
+    async function load() {
+      const request = ++revision;
+      const word = input.value.trim();
+      const lower = word.toLowerCase();
+      const current = () => request === revision && input.value.trim() === word && el.isConnected;
+      lookupEntry = null;
+      setHTML(dictionary, '');
+      try {
+        const queryString = new URLSearchParams({ q: word, topic: topic.value, level: level.value });
+        const items = await get('/vocab/browse?' + queryString);
+        if (!current()) return;
+        items.sort((a, b) => Number(b.word.toLowerCase() === lower) - Number(a.word.toLowerCase() === lower));
+        setHTML(list, items.length ? html`<div class="grid g2">${items.slice(0, 120).map(wordCard)}</div>` : '');
+        const needsLookup = lower.length >= 2 && /^[a-z][a-z' -]*$/i.test(word)
+          && !items.some(item => item.word.toLowerCase() === lower && item.definition);
+        if (!needsLookup) {
+          if (!items.length) setHTML(list, html`<p class="empty small">No matching words in this view.</p>`);
+          return;
+        }
+        setHTML(dictionary, html`<p class="small muted">Looking up ${word}…</p>`);
+        const entry = await post('/vocab/lookup', { word, dictionary: true, dictionaryOnly: true });
+        if (!current()) return;
+        if (entry.definition) {
+          lookupEntry = entry;
+          setHTML(dictionary, html`<div class="mb">${wordCard({ ...entry, card: items.find(item => item.word.toLowerCase() === lower)?.card })}</div>`);
+        } else {
+          setHTML(dictionary, html`<p class="small muted">No dictionary definition found for “${word}”. Try a suggestion or add your own definition.</p>`);
+        }
+      } catch (error) {
+        if (current()) errorBox(dictionary, error, load);
       }
+    }
+
+    const schedule = debounce(load, 520);
+    input.addEventListener('input', () => {
+      revision++;
+      setHTML(dictionary, '');
+      schedule();
     });
-    load();
+    $('#word-bank-search', el).onsubmit = event => { event.preventDefault(); load(); };
+    wordSuggestions(input, load);
+    topic.onchange = load;
+    level.onchange = load;
+
+    el.addEventListener('click', async event => {
+      const b = event.target.closest('button');
+      if (!b) return;
+      if (b.dataset.save || b.dataset.unsave) {
+        b.disabled = true;
+        try {
+          if (b.dataset.save) {
+            const word = b.dataset.save;
+            await post('/vocab/save', lookupEntry?.word === word ? lookupEntry : { word });
+            toast('Saved to My words', 'ok');
+          } else await post('/vocab/unsave', { word: b.dataset.unsave });
+          await load();
+        } catch (error) {
+          toast(error.message, 'bad');
+          b.disabled = false;
+        }
+        return;
+      }
+      if (b.id !== 'add') return;
+      const m = modal(html`<h3>Add a word</h3><form class="stack" id="custom-word-form">
+        <label class="field"><span>Word or phrase</span><input class="input" id="w" value="${input.value.trim()}" maxlength="60" required></label>
+        <button class="btn secondary sm" id="lk" type="button">Look up</button>
+        <label class="field"><span>Definition</span><textarea class="input" id="def" required maxlength="300"></textarea></label>
+        <label class="field"><span>Example sentence</span><input class="input" id="ex" maxlength="300"></label>
+        <p class="small muted" id="src" role="status"></p><div class="row"><button class="btn">Save</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
+      </form>`);
+      const custom = $('#w', m.el);
+      const def = $('#def', m.el);
+      const ex = $('#ex', m.el);
+      const note = $('#src', m.el);
+      const lookup = $('#lk', m.el);
+      let entry;
+      async function getEntry() {
+        const word = custom.value.trim();
+        if (!word || lookup.disabled) return;
+        lookup.disabled = true;
+        try {
+          entry = await post('/vocab/lookup', { word, dictionary: true });
+          if (custom.value.trim() !== word) return;
+          def.value = entry.definition || '';
+          ex.value = entry.example || '';
+          note.textContent = entry.definition ? 'Review the definition before saving.' : 'Enter your own definition.';
+        } catch (error) {
+          note.textContent = error.message;
+        } finally { lookup.disabled = false; }
+      }
+      lookup.onclick = getEntry;
+      wordSuggestions(custom, getEntry);
+      $('#custom-word-form', m.el).onsubmit = async event => {
+        event.preventDefault();
+        const word = custom.value.trim();
+        if (!word || !def.value.trim()) return;
+        const fields = entry?.word?.toLowerCase() === word.toLowerCase() ? entry : {};
+        try {
+          await post('/vocab/save', { ...fields, word, definition: def.value.trim(), example: ex.value.trim() });
+          m.close();
+          toast('Saved to My words', 'ok');
+          load();
+        } catch (error) { note.textContent = error.message; }
+      };
+    });
+    await load();
   }
 
   async function quiz(el) {

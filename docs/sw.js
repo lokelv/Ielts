@@ -1,7 +1,7 @@
 // Service worker: caches the app shell so it opens quickly, and shows reminder notifications.
 // API requests always go to the network (your data lives on the server on your computer).
 const CACHE = 'ielts-coach-v3:' + self.registration.scope;
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/api.js', 'js/ui.js', 'js/speech.js', 'js/tasks.js', 'icon.svg', 'manifest.webmanifest'];
+const SHELL = ['./', 'index.html', 'css/app.css', 'css/refresh.css', 'fonts/manrope.woff2', 'fonts/newsreader.woff2', 'images/study-desk.webp', 'js/app.js', 'js/api.js', 'js/ui.js', 'js/speech.js', 'js/tasks.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k === 'ielts-coach-v2' || (k.startsWith('ielts-coach-') && k.endsWith(':' + self.registration.scope) && k !== CACHE)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

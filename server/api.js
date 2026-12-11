@@ -1,3 +1,4 @@
+import { suggestWords } from './lib/spelling.js';
 import { all, get, run, J, tx } from './db.js';
 import { hashPw, checkPw } from './lib/password.js';
 import * as ai from './lib/ai.js';
@@ -654,6 +655,10 @@ export const routes = {
     return [...VOCAB, ...custom].filter(v => (!c.query.topic || v.topic === c.query.topic) && (!c.query.level || v.level === c.query.level || v.level === 'both') && (!q || v.word.toLowerCase().includes(q) || (v.definition || '').toLowerCase().includes(q)) && (c.query.saved !== '1' || mine[v.word.toLowerCase()]?.saved))
       .map(v => ({ ...v, card: mine[v.word.toLowerCase()] || null }));
   },
+  'GET /api/vocab/suggestions': async c => {
+    const saved = all('SELECT word FROM vocab_cards WHERE user_id=? AND saved=1', c.user.id).map(row => row.word);
+    return suggestWords(String(c.query.q || ''), [...saved, ...VOCAB.map(entry => entry.word)]);
+  },
   'GET /api/vocab/topics': async () => [...new Set(VOCAB.map(v => v.topic))],
   'POST /api/vocab/save': async (c) => {
     const uid = c.user.id; const word = String(c.body.word || '').trim().slice(0, 60); if (!word) throw err(400, 'Word required');
@@ -706,6 +711,7 @@ export const routes = {
       } catch { /* Built-in definitions, local AI and manual entry are still available. */ }
       if (pronunciation) return bank || savedEntry || { word: w, source: 'none' };
     }
+    if (c.body.dictionaryOnly === true) return { word: w, source: 'none' };
     const st = await ai.status();
     if (!st.available) return { word: w, source: 'none', definition: '', note: 'Not in the built-in word bank. Add your own definition, or start Ollama for AI definitions.' };
     try { const o = await ai.completeJSON({ system: 'You are a learner dictionary for IELTS students. Return JSON {"word":"","pos":"","definition":"simple definition","example":"natural example sentence","synonyms":[""],"collocations":[""]}', messages: [{ role: 'user', content: w }], timeoutMs: 60000, temperature: 0.2 }, o => o.definition); return { ...o, source: 'ai' }; }

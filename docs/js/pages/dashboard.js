@@ -22,16 +22,29 @@ export async function render(root) {
   const series = ['overall', ...SK].map(s => ({ name: cap(s), color: SKILL_COLORS[s], points: d.history.filter(h => h.skill === s).map(h => ({ x: h.created_at, y: h.band, measured: !!h.measured })) }));
 
   setHTML(root, html`
-    <div class="row between mb"><div><h1 style="margin:0">Hello${name ? `, ${name}` : ''}</h1><p class="muted" style="margin:0">${d.daysLeft != null ? html`<strong>${d.daysLeft}</strong> day${d.daysLeft === 1 ? '' : 's'} until your exam (${fmtDate(d.profile.examDate, { day: 'numeric', month: 'long', year: 'numeric' })})` : ''}</p></div>
-      ${gam ? html`<div class="row"><span class="chip warn" title="Study streak">${icon('fire', 'width="14" height="14"')} ${d.streak.current}-day streak</span><span class="chip accent">Level ${d.level} · ${d.xp} XP</span></div>` : ''}</div>
 
-    ${!d.diagnosticDone ? html`<div class="card hero mb"><div class="row between"><div><h2>${d.diagnosticInProgress ? 'Finish your diagnostic assessment' : 'Start with a diagnostic assessment'}</h2><p class="muted" style="margin:0">It measures your current level in all four skills so your study plan can be personalised. Choose a quick (~90 min) or full (~3 hours) version; you can pause between sections.</p></div>
-      <a class="btn secondary lg" href="${d.diagnosticInProgress ? `#/assessment/${d.diagnosticInProgress}` : '#/diagnostic'}">${d.diagnosticInProgress ? 'Resume' : 'Begin'}</a></div></div>` : ''}
+    <section class="dashboard-welcome" aria-label="Study overview">
+      <div class="dashboard-welcome-copy">
+        <div class="dashboard-kicker">${d.profile.testType === 'general' ? 'General Training' : 'Academic'} IELTS preparation</div>
+        <h1>Hello${name ? `, ${name}` : ''}.</h1>
+        <p>${d.diagnosticDone ? (todayMin ? `You have ${fmtMin(todayMin * 60)} of practice planned today.` : 'Choose a skill to practise or review your study plan.') : 'Find your starting band and build a study plan around your exam date.'}</p>
+        <div class="row">
+          ${d.diagnosticDone ? html`<a class="btn" href="#/plan">Open my study plan</a><a class="btn ghost" href="#/progress">View progress</a>`
+          : html`<a class="btn" href="${d.diagnosticInProgress ? `#/assessment/${d.diagnosticInProgress}` : '#/diagnostic'}">${d.diagnosticInProgress ? 'Resume diagnostic' : 'Start diagnostic'}</a>`}
+        </div>
+        <div class="row dashboard-meta">
+          ${d.daysLeft != null ? html`<span>${d.daysLeft} day${d.daysLeft === 1 ? '' : 's'} until your exam</span>` : ''}
+          ${gam ? html`<span>${d.streak.current}-day streak</span><span>Level ${d.level} · ${d.xp} XP</span>` : ''}
+        </div>
+      </div>
+      <img class="dashboard-welcome-image" src="images/study-desk.webp" width="950" height="712" alt="" fetchpriority="high">
+    </section>
     ${d.mockInProgress ? html`<div class="notice warn mb">You have a mock test in progress. The AI tutor is paused until you finish it. <a href="#/assessment/${d.mockInProgress}">Continue the mock</a></div>` : ''}
 
-    <div class="grid g4 mb">
-      ${SK.map(s => html`<div class="card skill-card ${SKILL_CLASS[s]}"><div class="label">${cap(s)}</div><div class="band">${fmtBand(d.estimates[s])}</div>
-        <div class="small muted">Target ${fmtBand(d.targets[s] ?? d.targets.overall)}${estLabel(s) ? html` · <span title="${estLabel(s) === 'measured' ? 'From a completed diagnostic or mock test' : 'Blended from recent practice — less reliable than a test'}">${estLabel(s)}</span>` : ''}</div></div>`)}
+    <div class="row between dashboard-section-title"><h2>Practice by skill</h2><a class="small" href="#/mocks">Mock tests</a></div>
+    <div class="grid g4 dash-skills">
+      ${SK.map(s => html`<a class="card skill-card dash-skill ${SKILL_CLASS[s]}" href="#/${s}"><div class="row between"><span class="dash-skill-icon">${icon(s)}</span><span class="dash-arrow" aria-hidden="true">↗</span></div><div class="label">${cap(s)}</div><div class="band">${fmtBand(d.estimates[s])}</div>
+        <div class="small muted">Target ${fmtBand(d.targets[s] ?? d.targets.overall)}${estLabel(s) ? html` · <span title="${estLabel(s) === 'measured' ? 'From a completed diagnostic or mock test' : 'Blended from recent practice — less reliable than a test'}">${estLabel(s)}</span>` : ''}</div></a>`)}
     </div>
 
     <div class="grid g-main mb">

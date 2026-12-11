@@ -27,3 +27,30 @@ export function findSpellingIssues(text, known) {
   }
   return issues;
 }
+
+let suggestionIndex;
+function dictionaryWords() {
+  if (!suggestionIndex) {
+    suggestionIndex = [...new Set([american, british].flatMap(dictionary =>
+      dictionary.dic.split(/\r?\n/).map(line => line.split(/[\/\t ]/, 1)[0]).filter(word => /^[a-z][a-z'-]{1,32}$/.test(word))
+    ))];
+  }
+  return suggestionIndex;
+}
+export function suggestWords(value, familiar = []) {
+  const q = value.trim().toLowerCase();
+  if (q.length < 2 || q.length > 60 || !/^[a-z][a-z' -]*$/.test(q)) return [];
+  const known = familiar.map(word => word.toLowerCase()).filter(word => word.startsWith(q));
+  const prefix = /^[a-z'-]+$/.test(q) ? dictionaryWords().filter(word => word.startsWith(q))
+    .sort((a, b) => a.length - b.length || a.localeCompare(b)) : [];
+  const completions = [...new Set([...known, ...prefix])];
+  if (completions.includes(q)) {
+    completions.splice(completions.indexOf(q), 1);
+    completions.unshift(q);
+  }
+  if (completions.length) return completions.slice(0, 8);
+  if (!/^[a-z]{3,24}$/.test(q)) return [];
+  return [...new Set(spellings().flatMap(checker => checker.suggest(q)))].filter(word =>
+    /^[a-z][a-z' -]{1,40}$/.test(word) && word !== q
+  ).slice(0, 6);
+}

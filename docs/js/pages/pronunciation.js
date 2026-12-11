@@ -303,7 +303,7 @@ const ipaOf = entry => entry.phonetics?.find(p => p.text)?.text || '';
 
 export function pronunciation(el, initialWord = '') {
   let target = '', attempt = null, audioUrl = '', closed = false, lookup;
-  let selectedAccent = 'en-GB', soundDialog = null;
+  let selectedAccent = 'en-CA', soundDialog = null;
   const voicesReady = loadVoices();
   let isolatedAudio;
   function stopIsolatedAudio() {

@@ -3,3 +3,6 @@ data/
 certs/
 *.db
 *.db-*
+
+.env
+.env.*

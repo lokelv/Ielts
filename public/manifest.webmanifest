@@ -1,0 +1,12 @@
+{
+  "name": "IELTS Coach",
+  "short_name": "IELTS Coach",
+  "description": "Personalised IELTS preparation that runs on your own device.",
+  "start_url": "./", "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#0f766e",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

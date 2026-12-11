@@ -1,0 +1,1 @@
+Original synthetic phoneme examples generated using eSpeak NG (https://github.com/espeak-ng/espeak-ng). The isolated clips are fixed audio examples. Whole-word playback uses the selected browser voice.

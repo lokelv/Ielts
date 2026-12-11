@@ -221,6 +221,13 @@ export function plainSound(symbol) {
   const normalized = normalizeSound(symbol);
   return soundLabels[normalized] || (/^[a-z]$/i.test(normalized) ? normalized.toUpperCase() : normalized);
 }
+const soundClips = {"θ":"th","ð":"th-voiced","ɪ":"ih","i":"ee","ə":"schwa","ɛ":"eh","æ":"ae","ʌ":"uh","ɑ":"ah","ɒ":"rounded-ah","ɔ":"aw","ʊ":"book-vowel","u":"oo","eɪ":"ay","aɪ":"eye","aʊ":"ow","oʊ":"oh","ɔɪ":"oy","ŋ":"ng","s":"s","z":"z","ʃ":"sh","ʒ":"zh","tʃ":"ch","dʒ":"j","p":"p","b":"b","t":"t","d":"d","k":"k","ɡ":"g","f":"f","v":"v","m":"m","n":"n","l":"l","ɹ":"r","h":"h","w":"w","j":"y","ɚ":"er","ɾ":"flap-t","ɜ":"nurse-vowel","ɐ":"open-schwa","e":"eh","g":"g","r":"r","əʊ":"oh","ɝ":"er"};
+export function isolatedSoundUrl(symbol) {
+  const key = normalizeSound(symbol);
+  return Object.hasOwn(soundClips, key)
+    ? new URL('../../audio/sounds/' + soundClips[key] + '.wav', import.meta.url)
+    : null;
+}
 const soundName = symbol => soundGuide(symbol)?.[0] || symbol;
 
 function words(text) {
@@ -298,6 +305,11 @@ export function pronunciation(el, initialWord = '') {
   let target = '', attempt = null, audioUrl = '', closed = false, lookup;
   let selectedAccent = 'en-GB', soundDialog = null;
   const voicesReady = loadVoices();
+  let isolatedAudio;
+  function stopIsolatedAudio() {
+    isolatedAudio?.pause();
+    isolatedAudio = null;
+  }
   setHTML(el, html`
     <form id="pron-lookup" class="row mb">
       <input class="input" name="word" aria-label="Word or phrase" placeholder="Enter a word or phrase" maxlength="60" required style="max-width:320px" value="${initialWord}">
@@ -370,6 +382,7 @@ export function pronunciation(el, initialWord = '') {
     };
     updateVoiceNote();
     async function playExample(text, rate, message) {
+      stopIsolatedAudio();
       audio.pause();
       await voicesReady;
       if (closed || attempt || !card.isConnected) return;
@@ -389,22 +402,42 @@ export function pronunciation(el, initialWord = '') {
       const heardGuide = practice === 'sound' ? soundGuide(heard || '') : null;
       const example = guide?.[0] || (practice === 'word' ? value : target);
       const contrast = heard && heard !== value && (practice === 'word' ? heard : heardGuide?.[0]);
+      const targetClip = practice === 'sound' ? isolatedSoundUrl(value) : null;
+      const heardClip = practice === 'sound' && heard && heard !== value ? isolatedSoundUrl(heard) : null;
       soundDialog = modal(html`
         <h2>${practice === 'sound' ? plainSound(value) : value}</h2>
         ${guide ? html`<p><strong>As in “${example}”</strong> <span class="muted">/${value}/</span></p>` : ''}
         <p>${guide?.[1] || 'Listen slowly, repeat, then say it again at normal speed.'}</p>
         ${guide ? html`<p><strong>Try saying</strong> ${guide[2]}</p>` : ''}
         ${contrast ? html`<p>Compare with ${practice === 'sound' ? `${plainSound(heard)} as in “${contrast}”` : `the word “${contrast}”`}.</p>` : ''}
+        ${targetClip || heardClip ? html`<div class="row mb">
+          ${targetClip ? html`<button type="button" class="btn" data-sound-clip="${value}">${icon('volume', 'width="18" height="18"')} Hear ${plainSound(value)} alone</button>` : ''}
+          ${heardClip ? html`<button type="button" class="btn secondary" data-sound-clip="${heard}">${icon('volume', 'width="18" height="18"')} Hear ${plainSound(heard)} alone</button>` : ''}
+        </div>` : ''}
         <div class="row">${ttsSupported() ? html`
           <button class="btn" data-example="${example}" data-rate="0.78">${icon('volume')} Hear ${example}</button>
           ${contrast ? html`<button class="btn secondary" data-example="${contrast}" data-rate="0.78">Hear ${contrast}</button>` : ''}
           ${example !== target ? html`<button class="btn secondary" data-example="${target}" data-rate="1">Hear ${target}</button>` : ''}
         ` : ''}
         <button class="btn secondary" data-close>Done</button></div>
-        <p data-audio-status role="status"></p>`, { onClose: () => { soundDialog = null; stopSpeaking(); } });
+        <p data-audio-status role="status"></p>`, { onClose: () => { soundDialog = null; stopIsolatedAudio(); stopSpeaking(); } });
       soundDialog.el.setAttribute('aria-label', 'Pronunciation coaching');
       const dialog = soundDialog.el;
       dialog.addEventListener('click', event => {
+        const clip = event.target.closest('[data-sound-clip]');
+        if (clip) {
+          const url = isolatedSoundUrl(clip.dataset.soundClip);
+          if (!url || closed || attempt) return;
+          audio.pause();
+          stopSpeaking();
+          stopIsolatedAudio();
+          const player = new Audio(url.href);
+          isolatedAudio = player;
+          player.play().catch(() => {
+            if (isolatedAudio === player) $('[data-audio-status]', dialog).textContent = 'This sound could not play. Try again.';
+          });
+          return;
+        }
         const play = event.target.closest('[data-example]');
         if (play) playExample(play.dataset.example, +play.dataset.rate, $('[data-audio-status]', dialog));
       });
@@ -421,6 +454,7 @@ export function pronunciation(el, initialWord = '') {
       status.dataset.state = state;
     };
     replay.onclick = () => {
+      stopIsolatedAudio();
       stopSpeaking();
       audio.currentTime = 0;
       audio.play().catch(() => setStatus('Your recording could not play.', 'retry'));
@@ -504,6 +538,7 @@ export function pronunciation(el, initialWord = '') {
 
     record.onclick = async () => {
       if (attempt) return finish(attempt);
+      stopIsolatedAudio();
       stopSpeaking();
       audio.pause();
       audio.removeAttribute('src');
@@ -547,6 +582,7 @@ export function pronunciation(el, initialWord = '') {
     const value = form.elements.word.value.trim();
     if (attempt || !words(value).length) return;
     lookup?.abort();
+    stopIsolatedAudio();
     lookup = new AbortController();
     const signal = lookup.signal;
     clearAudio();
@@ -565,6 +601,7 @@ export function pronunciation(el, initialWord = '') {
   if (initialWord) form.requestSubmit();
   return () => {
     closed = true;
+    stopIsolatedAudio();
     lookup?.abort();
     soundDialog?.close();
     stopSpeaking();

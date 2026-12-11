@@ -16,31 +16,70 @@ function words(text) {
   return text.toLowerCase().replace(/[’']/g, '').match(/[\p{L}\p{N}]+/gu) || [];
 }
 
-export function compareWords(target, transcript) {
-  const expected = words(target);
-  const heard = words(transcript);
+function align(expected, heard, substitution = (a, b) => Number(a !== b)) {
   const costs = Array.from({ length: expected.length + 1 }, (_, i) =>
     Array.from({ length: heard.length + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
   for (let i = 1; i <= expected.length; i++) {
     for (let j = 1; j <= heard.length; j++) {
       costs[i][j] = Math.min(costs[i - 1][j] + 1, costs[i][j - 1] + 1,
-        costs[i - 1][j - 1] + Number(expected[i - 1] !== heard[j - 1]));
+        costs[i - 1][j - 1] + substitution(expected[i - 1], heard[j - 1]));
     }
   }
   let i = expected.length, j = heard.length;
-  const differences = [];
+  const pairs = [];
   while (i || j) {
-    if (i && j && costs[i][j] === costs[i - 1][j - 1] + Number(expected[i - 1] !== heard[j - 1])) {
-      if (expected[i - 1] !== heard[j - 1]) differences.push({ expected: expected[i - 1], heard: heard[j - 1] });
+    if (i && j && Math.abs(costs[i][j] - costs[i - 1][j - 1] - substitution(expected[i - 1], heard[j - 1])) < 1e-8) {
+      pairs.push({ expected: expected[i - 1], heard: heard[j - 1], cost: substitution(expected[i - 1], heard[j - 1]) });
       i--; j--;
     } else if (i && costs[i][j] === costs[i - 1][j] + 1) {
-      differences.push({ expected: expected[--i] });
+      pairs.push({ expected: expected[--i], cost: 1 });
     } else {
-      differences.push({ heard: heard[--j] });
+      pairs.push({ heard: heard[--j], cost: 1 });
     }
   }
-  return differences.reverse();
+  return pairs.reverse();
 }
+
+
+export function compareWords(target, transcript) {
+  return align(words(target), words(transcript)).filter(pair => pair.cost).map(({ expected, heard }) =>
+    expected && heard ? { expected, heard } : expected ? { expected } : { heard });
+}
+
+function soundUnits(ipa) {
+  return ipa.normalize('NFC').replace(/[\/\[\].ˈˌ\s]/gu, '')
+    .match(/(?:t[͜͡]?ʃ|d[͜͡]?ʒ|aɪ|aʊ|eɪ|oʊ|əʊ|ɔɪ|[\p{L}])(?:[ːˑ\p{M}])*/gu) || [];
+}
+
+const nearSounds = ['s z θ ð', 'f v θ ð', 't d', 'k ɡ g', 'p b', 'ʃ ʒ', 'tʃ dʒ', 'i iː ɪ', 'e ɛ æ', 'ə ʌ ɐ', 'u uː ʊ'];
+
+export function compareSounds(targetIpa, heardIpa) {
+  const expected = soundUnits(targetIpa);
+  const heard = soundUnits(heardIpa);
+  if (!expected.length || !heard.length) return [];
+  return align(expected, heard, (a, b) => {
+    const clean = x => x.replace(/[͜͡]/gu, '');
+    if (clean(a) === clean(b)) return 0;
+    return nearSounds.some(group => {
+      const members = group.split(' ');
+      return members.includes(clean(a)) && members.includes(clean(b));
+    }) ? 0.6 : 1;
+  }).map(({ expected, heard, cost }) => ({
+    label: expected || heard,
+    heard,
+    state: cost === 0 ? 'match' : cost < 1 ? 'close' : 'retry'
+  }));
+}
+
+function chips(items, labels) {
+  return html`<div class="pron-chips">${items.map(item => html`
+    <span class="pron-chip" data-state="${item.state}">
+      <strong>${item.label}</strong><small>${labels[item.state]}</small>
+    </span>`)}</div>`;
+}
+const lookupPronunciation = (word, signal) =>
+  api('/vocab/lookup', { method: 'POST', body: { word, pronunciation: true }, signal });
+const ipaOf = entry => entry.phonetics?.find(p => p.text)?.text || '';
 
 export function pronunciation(el, initialWord = '') {
   let target = '', attempt = null, audioUrl = '', closed = false, lookup;
@@ -60,7 +99,8 @@ export function pronunciation(el, initialWord = '') {
   }
 
   function show(entry) {
-    const ipa = entry.phonetics?.find(p => p.text)?.text || '';
+    const ipa = ipaOf(entry);
+    const reference = ipa.replace(/[\/\[\]]/g, '').split(/\.|(?=[ˈˌ])/u).filter(Boolean);
     const tips = Object.entries(sounds).filter(([symbol]) => ipa.includes(symbol)).map(([, tip]) => tip);
 
     setHTML(card, html`<section class="pron-studio" aria-label="Pronunciation practice">
@@ -71,7 +111,7 @@ export function pronunciation(el, initialWord = '') {
       </div>
       <div class="pron-target">
         <h2>${target}</h2>
-        ${ipa ? html`<span class="pron-ipa" aria-label="Dictionary pronunciation">${ipa}</span>` : ''}
+        ${ipa ? html`<div class="pron-chips" aria-label="Dictionary pronunciation">${reference.map(part => html`<span class="pron-ipa">${part}</span>`)}</div>` : ''}
         <div id="pron-feedback" aria-live="polite"></div>
         ${entry.definition || ipa || tips.length ? html`<details class="pron-details">
           <summary>Word details and sound tips</summary>
@@ -144,6 +184,25 @@ export function pronunciation(el, initialWord = '') {
         audioUrl = result.audioUrl || '';
         const heard = result.transcript;
         const differences = heard ? compareWords(target, heard) : [];
+        const targetWords = words(target);
+        const heardWords = words(heard);
+        const singleMismatch = ipa && targetWords.length === 1 && heardWords.length === 1 && differences.length;
+        let soundComparison = [];
+        if (singleMismatch) {
+          try {
+            active.lookup = new AbortController();
+            const heardEntry = await lookupPronunciation(heardWords[0], active.lookup.signal);
+            soundComparison = compareSounds(ipa, ipaOf(heardEntry));
+          } catch { /* The transcript comparison remains available. */ }
+          if (closed) {
+            if (audioUrl) URL.revokeObjectURL(audioUrl);
+            return;
+          }
+        }
+        const wordComparison = align(targetWords, heardWords).map(({ expected, heard, cost }) => ({
+          label: expected || heard,
+          state: cost === 0 ? 'match' : 'retry'
+        }));
         if (audioUrl) {
           audio.src = audioUrl;
           replay.disabled = false;
@@ -153,6 +212,10 @@ export function pronunciation(el, initialWord = '') {
         else setStatus('The browser recognized your words. Compare your recording with the coach for stress and rhythm.', 'match');
         setHTML(feedback, html`
           ${heard ? html`<p><strong>Browser heard</strong> ${heard}</p>
+            ${chips(wordComparison, { match: 'Recognized', retry: 'Try again' })}
+            ${soundComparison.length ? html`<h3>Sound comparison</h3>
+              ${chips(soundComparison, { match: 'Same sound', close: 'Similar sound', retry: 'Different or missing' })}
+              <p class="small muted">These colors compare dictionary sounds for the target and the word the browser heard. Use playback to check how you said them.</p>` : ''}
             ${differences.length ? html`<ul>${differences.map(d => html`<li>${d.expected && d.heard ? html`Try <strong>${d.expected}</strong> again. The browser heard <strong>${d.heard}</strong>.` : d.expected ? html`The browser missed <strong>${d.expected}</strong>. Practise it on its own first.` : html`The browser picked up an extra word, <strong>${d.heard}</strong>.`}</li>`)}</ul>` : ''}
             <p class="small muted">This comparison uses recognized words. Use the sound tips and playback to check individual sounds.</p>`
           : ''}`);
@@ -210,7 +273,7 @@ export function pronunciation(el, initialWord = '') {
     card.textContent = 'Looking up ' + value + '…';
     let entry;
     try {
-      entry = await api('/vocab/lookup', { method: 'POST', body: { word: value, pronunciation: true }, signal });
+      entry = await lookupPronunciation(value, signal);
     } catch {
       entry = {};
     }
@@ -226,6 +289,7 @@ export function pronunciation(el, initialWord = '') {
     clearAudio();
     if (attempt) {
       clearTimeout(attempt.timer);
+      attempt.lookup?.abort();
       attempt.recorder.cancel();
     }
   };

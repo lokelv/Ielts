@@ -402,3 +402,18 @@ textarea.input.editor, .editor { font-family: var(--serif); font-size: 1.05rem; 
 .pron-record:disabled { opacity: .6; cursor: default; }
 .pron-record[aria-pressed="true"] { background: #b33a33; }
 .pron-accent { display: flex; align-items: center; gap: 8px; }
+
+.pron-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pron-chip {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  line-height: 1.2;
+}
+.pron-chip strong { font-size: 1.15rem; }
+.pron-chip[data-state="match"] { color: var(--ok); }
+.pron-chip[data-state="close"] { color: var(--warn); }
+.pron-chip[data-state="retry"] { color: var(--bad); }
+#pron-feedback h3 { margin-top: 18px; }

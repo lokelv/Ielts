@@ -1,5 +1,6 @@
 
 import { $, confirmDialog, html, icon, setHTML, toast } from '../ui.js';
+import { numberedAnswers, readAnswerImages } from './answer-key-ocr.js';
 
 export function parseYouTubeLink(input) {
   let url;
@@ -34,6 +35,27 @@ function videoLinks(video) {
 
 const normalize = answer => String(answer ?? '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
 
+
+export function parseQuestionSheet(text) {
+  const questions = new Map();
+  const instructions = [];
+  let number = null;
+  for (const raw of text.normalize('NFKC').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const start = line.match(/^(?:Q(?:uestion)?\s*)?(\d{1,2})(?:\s*[.):–—-]\s*|[ \t]+)(\S.*)$/i);
+    if (start && Number(start[1]) >= 1 && Number(start[1]) <= 40) {
+      number = Number(start[1]);
+      questions.set(number, start[2]);
+    } else if (number === null) {
+      instructions.push(line);
+    } else {
+      questions.set(number, questions.get(number) + '\n' + line);
+    }
+  }
+  return { questions, instructions: instructions.join('\n') };
+}
+
 export function scoreAnswerSheet(answers, key) {
   const lines = key.trim().split(/\r?\n/);
   if (lines.length !== answers.length) return null;
@@ -51,7 +73,9 @@ export function youtubeListening(el, accountId) {
   const storageKey = 'ielts-coach:youtube:' + location.pathname + ':' + accountId;
   let test = null;
   let interval;
+  let scan;
   let testOpen = true;
+  const questionNumber = index => (test?.firstQuestion || 1) + index;
   let storageAvailable = true;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -80,6 +104,37 @@ export function youtubeListening(el, accountId) {
     draw();
   }
 
+
+  function bindScanner(input, status, mode, receive) {
+    input.onchange = async () => {
+      const files = [...input.files];
+      if (!files.length || scan) return;
+      if (files.length > 10 || files.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024)) {
+        status.textContent = 'Choose up to 10 PNG, JPEG, or WebP screenshots, each under 10 MB.';
+        input.value = '';
+        return;
+      }
+      const controller = new AbortController();
+      scan = controller;
+      input.disabled = true;
+      status.textContent = 'Loading the text reader…';
+      try {
+        const text = await readAnswerImages(files, {
+          mode,
+          signal: controller.signal,
+          onPage: page => { status.textContent = 'Reading screenshot ' + page + ' of ' + files.length + '…'; }
+        });
+        if (testOpen && !controller.signal.aborted) receive(text.trim());
+      } catch {
+        if (testOpen && !controller.signal.aborted) status.textContent = 'The screenshot could not be read. Try again or paste the text.';
+      } finally {
+        if (scan === controller) scan = null;
+        input.disabled = false;
+        input.value = '';
+      }
+    };
+  }
+
   function showSetup() {
     setHTML(el, html`
       <div class="row between mb"><h1>YouTube Listening</h1><a class="btn secondary" href="#/listening">Built-in practice</a></div>
@@ -90,13 +145,51 @@ export function youtubeListening(el, accountId) {
           <label class="field"><span>Questions</span><input class="input" name="questions" type="number" min="1" max="40" step="1" value="40" required></label>
           <label class="field"><span>Time limit (minutes)</span><input class="input" name="minutes" type="number" min="1" max="120" step="1" value="30" required></label>
         </div>
+
+        <details class="yt-question-import">
+          <summary>Add your questions (optional)</summary>
+          <div class="stack mt">
+            <label class="field"><span>Upload question screenshots</span>
+              <input class="input" id="yt-question-images" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+            </label>
+            <p class="small muted" id="yt-question-status" role="status">You can upload several screenshots or paste the questions. Review any scanned text before starting.</p>
+            <label class="field"><span>Question text</span>
+              <textarea class="input" name="questionText" rows="6" maxlength="24000" placeholder="Write ONE WORD AND/OR A NUMBER.&#10;1. Preferred area: near the _____&#10;2. Maximum rent: $ _____ per month"></textarea>
+            </label>
+          </div>
+        </details>
         <p class="small muted">Use 40 questions for a full test or set your own count for a single section. You can enter the video’s answer key after submitting.</p>
         <p class="notice bad" id="yt-error" role="alert" hidden></p>
         <div><button class="btn">${icon('play', 'width="16" height="16"')} Start timed practice</button></div>
       </form>`);
-    $('#yt-setup', el).onsubmit = event => {
+
+    const setup = $('#yt-setup', el);
+    const questionsInput = setup.elements.questionText;
+    const questionStatus = $('#yt-question-status', el);
+    function showQuestionCount() {
+      const { questions } = parseQuestionSheet(questionsInput.value);
+      if (!questions.size) {
+        if (questionsInput.value.trim()) questionStatus.textContent = 'Start each question with its number, such as 1. or 11.';
+        return;
+      }
+      const first = Math.min(...questions.keys());
+      const last = Math.max(...questions.keys());
+      setup.elements.questions.value = last - first + 1;
+      questionStatus.textContent = questions.size + ' question prompts found. Review questions ' + first + '–' + last + ' before starting.';
+    }
+    questionsInput.addEventListener('change', showQuestionCount);
+    bindScanner($('#yt-question-images', el), questionStatus, 'questions', text => {
+      if (!text) {
+        questionStatus.textContent = 'No text could be read. Try a closer screenshot or paste the questions.';
+        return;
+      }
+      questionsInput.value = [questionsInput.value.trim(), text].filter(Boolean).join('\n\n').slice(0, 24000);
+      showQuestionCount();
+    });
+    setup.onsubmit = event => {
       event.preventDefault();
       const form = event.currentTarget;
+      if (scan) return;
       const video = parseYouTubeLink(form.elements.link.value);
       if (!video) {
         const error = $('#yt-error', el);
@@ -108,7 +201,21 @@ export function youtubeListening(el, accountId) {
       const questions = form.elements.questions.valueAsNumber;
       const minutes = form.elements.minutes.valueAsNumber;
       if (!Number.isInteger(questions) || questions < 1 || questions > 40 || !Number.isInteger(minutes) || minutes < 1 || minutes > 120) return;
-      test = { video, answers: Array(questions).fill(''), endAt: Date.now() + minutes * 60000 };
+      const imported = parseQuestionSheet(form.elements.questionText.value);
+      const firstQuestion = imported.questions.size ? Math.min(...imported.questions.keys()) : 1;
+      const highest = imported.questions.size ? Math.max(...imported.questions.keys()) : firstQuestion;
+      if (form.elements.questionText.value.trim() && (!imported.questions.size || highest >= firstQuestion + questions || firstQuestion + questions > 41)) {
+        const error = $('#yt-error', el);
+        error.hidden = false;
+        error.textContent = 'Check the question numbering and count. Use numbers from 1 to 40 and include room for every imported question.';
+        form.elements.questionText.focus();
+        return;
+      }
+      test = {
+        video, firstQuestion, answers: Array(questions).fill(''),
+        questions: Array.from({ length: questions }, (_, index) => imported.questions.get(firstQuestion + index) || ''),
+        instructions: imported.instructions, flags: [], endAt: Date.now() + minutes * 60000
+      };
       save();
       draw();
     };
@@ -122,6 +229,10 @@ export function youtubeListening(el, accountId) {
         <p><strong>${test.timedOut ? 'Time is up.' : 'Answer sheet submitted.'}</strong> ${test.answers.filter(answer => answer.trim()).length} of ${test.answers.length} answered.</p>
         <a href="${watch}" target="_blank" rel="noopener noreferrer">Review the video on YouTube ↗</a>
         <form id="yt-grade" class="stack">
+          <label class="field"><span>Read answer key from screenshots</span>
+            <input class="input" id="yt-key-images" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+          </label>
+          <p class="small muted" id="yt-scan-status" role="status">Add a clear screenshot of the numbered answers. The image is read on this device.</p>
           <label class="field"><span>Answer key (optional)</span>
             <textarea class="input" name="key" rows="5" maxlength="12000" placeholder="1. B&#10;2. museum&#10;3. 9:30 | 9.30">${test.key || ''}</textarea>
           </label>
@@ -131,11 +242,36 @@ export function youtubeListening(el, accountId) {
       </div>
       <div class="card" id="yt-results" aria-live="polite"></div>`);
     const results = $('#yt-results', el);
+
+    const scanStatus = $('#yt-scan-status', el);
+    const grade = $('#yt-grade', el);
+    const keyInput = grade.elements.key;
+    bindScanner($('#yt-key-images', el), scanStatus, 'answers', text => {
+      const count = test.answers.length;
+      const first = questionNumber(0);
+      const read = numberedAnswers(text, count, first);
+      const current = numberedAnswers(keyInput.value, count, first);
+      const prior = scoreAnswerSheet(Array(count).fill(''), keyInput.value);
+      if (prior) prior.forEach((row, i) => {
+        if (!current.has(first + i) && row.alternatives.length) current.set(first + i, row.alternatives.join(' | '));
+      });
+      if (read.size) {
+        for (const [number, answer] of read) if (!current.has(number)) current.set(number, answer);
+        keyInput.value = Array.from({ length: count }, (_, i) => (first + i) + '. ' + (current.get(first + i) || '')).join('\n');
+        scanStatus.textContent = current.size + ' of ' + count + ' answers filled. Review or correct the text before checking your score.';
+      } else if (!keyInput.value.trim() && text) {
+        keyInput.value = text;
+        scanStatus.textContent = 'Text was found. Arrange it as one answer per line before checking your score.';
+      } else {
+        scanStatus.textContent = 'No numbered answers were found. Try a closer screenshot of the answer list.';
+      }
+    });
+
     function showScore(rows) {
       setHTML(results, html`
         <h2>${rows ? `${rows.filter(row => row.correct).length} / ${test.answers.length} correct` : 'Your answers'}</h2>
         ${rows ? html`<p class="small muted">Score based on the answer key you entered.</p>` : ''}
-        <ol>${test.answers.map((answer, i) => html`<li>${answer || '—'}${rows ? html` <strong>${rows[i].correct ? '✓ Correct' : '✗ Expected ' + rows[i].alternatives.join(' or ')}</strong>` : ''}</li>`)}</ol>`);
+        <ol start="${questionNumber(0)}">${test.answers.map((answer, i) => html`<li>${answer || '—'}${rows ? html` <strong>${rows[i].correct ? '✓ Correct' : '✗ Expected ' + rows[i].alternatives.join(' or ')}</strong>` : ''}</li>`)}</ol>`);
     }
     showScore(test.key ? scoreAnswerSheet(test.answers, test.key) : null);
     $('#yt-grade', el).onsubmit = event => {
@@ -152,6 +288,8 @@ export function youtubeListening(el, accountId) {
     };
     $('#yt-new', el).onclick = async () => {
       if (!await confirmDialog('Replace this answer sheet with a new test?', { title: 'New YouTube test', ok: 'Start over' }) || !testOpen) return;
+      scan?.abort();
+      scan = null;
       test = null;
       save();
       draw();
@@ -173,8 +311,15 @@ export function youtubeListening(el, accountId) {
         <section class="card" aria-label="Answer sheet">
           <h2>Answer sheet</h2>
           <p id="yt-count" class="small muted"></p>
-          <div class="youtube-answer-grid">${test.answers.map((answer, i) => html`
-            <label class="field"><span>Question ${i + 1}</span><input class="input" data-answer="${i}" value="${answer}" maxlength="200" autocomplete="off" spellcheck="false"></label>`)}</div>
+${test.instructions ? html`<div class="instr yt-prompt">${test.instructions}</div>` : ''}
+          <div class="youtube-answer-grid ${test.questions?.some(Boolean) ? 'yt-imported' : ''}">${test.answers.map((answer, i) => html`
+            <div class="yt-answer">
+              <div class="row between">
+                <label for="yt-answer-${i}"><strong>${questionNumber(i)}.</strong> <span class="yt-prompt">${test.questions?.[i] || 'Answer'}</span></label>
+                <button class="flag ${test.flags?.includes(i) ? 'on' : ''}" data-flag="${i}" aria-label="Flag question ${questionNumber(i)} for review" aria-pressed="${test.flags?.includes(i) ? 'true' : 'false'}">${icon('flag', 'width="16" height="16"')}</button>
+              </div>
+              <input class="input" id="yt-answer-${i}" aria-label="Question ${questionNumber(i)}" data-answer="${i}" value="${answer}" maxlength="200" autocomplete="off" spellcheck="false">
+            </div>`)}</div>
         </section>
       </div>`);
     const clock = $('#yt-clock', el);
@@ -187,6 +332,18 @@ export function youtubeListening(el, accountId) {
       test.answers[Number(event.target.dataset.answer)] = event.target.value;
       save();
       refreshCount();
+    };
+    $('.youtube-answer-grid', el).onclick = event => {
+      const button = event.target.closest('[data-flag]');
+      if (!button || test.finished) return;
+      const index = Number(button.dataset.flag);
+      const flags = new Set(test.flags || []);
+      if (flags.has(index)) flags.delete(index);
+      else flags.add(index);
+      test.flags = [...flags];
+      button.classList.toggle('on', flags.has(index));
+      button.setAttribute('aria-pressed', String(flags.has(index)));
+      save();
     };
     $('#yt-submit', el).onclick = async () => {
       if (await confirmDialog('Finish this YouTube listening test and show your answers?', { title: 'Submit answers', ok: 'Submit' }) && testOpen) finish(Date.now() >= test.endAt);
@@ -201,5 +358,5 @@ export function youtubeListening(el, accountId) {
   }
 
   draw();
-  return { cleanup() { testOpen = false; clearInterval(interval); el.oninput = null; } };
+  return { cleanup() { testOpen = false; scan?.abort(); clearInterval(interval); el.oninput = null; } };
 }

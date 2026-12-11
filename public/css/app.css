@@ -451,3 +451,10 @@ button.pron-stressed { font-weight: 700; border-bottom: 3px solid var(--primary)
   .youtube-listening-grid { grid-template-columns: minmax(0, 1fr); }
   .youtube-listening-video { position: static; }
 }
+
+.youtube-answer-grid.yt-imported { grid-template-columns: minmax(0, 1fr); }
+.yt-answer { min-width: 0; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.yt-answer label { flex: 1; overflow-wrap: anywhere; }
+.yt-answer .input { margin-top: 6px; max-width: 360px; }
+.yt-prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.yt-question-import summary { cursor: pointer; font-weight: 600; }

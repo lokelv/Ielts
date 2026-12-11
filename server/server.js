@@ -67,6 +67,10 @@ function serveStatic(req, res, pathname) {
     // Revalidate on every load (cheap on a local network) so updated files show up immediately.
     const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
     const headers = { ...SECURITY_HEADERS, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
+    if (file === path.join(PUBLIC, 'vendor', 'ocr', 'worker.min.js')) {
+      headers['Content-Security-Policy'] = SECURITY_HEADERS['Content-Security-Policy']
+        .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'");
+    }
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
     fs.readFile(file, (err2, data) => {
       if (err2) return send(res, 404, 'Not found');
